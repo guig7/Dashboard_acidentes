@@ -47,6 +47,9 @@ class AnalystAITests(unittest.TestCase):
         self.assertEqual(options["tool_choice"], "auto")
         self.assertTrue(options["parallel_tool_calls"])
         self.assertFalse(options["chat_template_kwargs"]["enable_thinking"])
+        self.assertIn("causou mais mortes", options["messages"][0]["content"])
+        self.assertIn("não recuse por falta de dados", options["messages"][0]["content"])
+        self.assertIn("'cilma' para 'clima'", options["messages"][0]["content"])
         self.assertTrue(all(tool["type"] == "function" for tool in TOOLS))
         self.assertTrue(all("name" in tool["function"] for tool in TOOLS))
         record_tool = next(

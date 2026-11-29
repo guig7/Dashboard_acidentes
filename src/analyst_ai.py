@@ -123,9 +123,14 @@ _TOOL_DEFINITIONS = [
     {
         "name": "consultar_distribuicao",
         "description": (
-            "Consulta distribuições históricas por categorias, inclusive UF/estado. "
+            "Consulta distribuições históricas por categorias, inclusive condição "
+            "meteorológica e UF/estado. "
             "Use quando perguntarem qual categoria tem mais ou menos acidentes, mortes "
-            "ou feridos. Para saber qual estado teve mais acidentes em um ano, use "
+            "ou feridos. Para clima associado ao maior número de mortes, use "
+            "dimensao='condicao_metereologica', metrica='mortes' e por_pagina=1. "
+            "Interprete 'causou' como mortes registradas naquela condição, sem inferir "
+            "causalidade; não recuse essa comparação por causa dessa palavra. "
+            "Para saber qual estado teve mais acidentes em um ano, use "
             "dimensao='uf', metrica='acidentes' e por_pagina=1."
         ),
         "parameters": {
@@ -239,7 +244,11 @@ _SYSTEM_PROMPT = (
     "Extraia somente filtros explicitamente pedidos; nunca invente um ano ou UF. "
     "Use consultar_serie para séries anuais das métricas disponíveis. "
     "Use consultar_distribuicao para comparar categorias, inclusive condições meteorológicas "
-    "e UFs. Se perguntarem qual estado/UF teve mais acidentes, mortes ou feridos em um ano, "
+    "e UFs. Se perguntarem qual clima/condição meteorológica teve mais mortes, inclusive "
+    "com a formulação 'causou mais mortes', consulte a dimensão condicao_metereologica "
+    "com metrica='mortes' e por_pagina=1. Interprete a pergunta como 'em qual condição "
+    "foram registradas mais mortes'; não recuse por falta de dados nem afirme que o clima "
+    "causou as mortes. Se perguntarem qual estado/UF teve mais acidentes, mortes ou feridos em um ano, "
     "use dimensao='uf' e por_pagina=1; por exemplo, 'Qual o estado com mais acidentes em "
     "2020?' corresponde a ano=2020, dimensao='uf', metrica='acidentes', por_pagina=1. "
     "Não recuse essas perguntas por falta de dados: há distribuições por UF preparadas. "
@@ -256,8 +265,10 @@ _SYSTEM_PROMPT = (
     f"{_RECORD_FIELD_GUIDE}. "
     "Contagens históricas não demonstram causalidade nem justificam alertas operacionais. "
     "Use recusar_pergunta para previsões futuras, risco sem denominador de exposição, "
-    "ou perguntas sem suporte nos dados. Preserve rótulos textuais como registrados e "
-    "não tente adivinhar texto ilegível. Não misture recusar_pergunta com consultas. "
+    "ou perguntas sem suporte nos dados. Corrija mentalmente erros ortográficos simples "
+    "da pergunta quando o contexto for inequívoco, como 'cilma' para 'clima'. Preserve "
+    "os rótulos dos dados como registrados e não tente adivinhar texto ilegível. "
+    "Não misture recusar_pergunta com consultas. "
     "Não calcule nem escreva respostas."
 )
 _ANSWER_SYSTEM_PROMPT = (

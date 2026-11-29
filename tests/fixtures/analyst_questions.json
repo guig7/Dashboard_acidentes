@@ -199,6 +199,33 @@
       }
     },
     {
+      "id": "clima-com-mais-mortes",
+      "question": "Qual o cilma que mais causou mais mortes?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "dimensao": "condicao_metereologica",
+          "metrica": "mortes",
+          "por_pagina": 1
+        },
+        "result": [
+          {
+            "valor": "Céu Claro",
+            "acidentes": 324411,
+            "mortes": 27068,
+            "feridos": 357567,
+            "feridos_leves": 268837,
+            "feridos_graves": 88730,
+            "pessoas": 822677,
+            "ilesos": 340322,
+            "ignorados": 124906,
+            "veiculos": 646811
+          }
+        ]
+      }
+    },
+    {
       "id": "previsao-para-amanha",
       "question": "Qual é o risco de acidente amanhã?",
       "expected": {
