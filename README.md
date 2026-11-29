@@ -32,6 +32,7 @@ O CSV bruto é processado antes da publicação. O Worker não baixa nem percorr
 - **Pré-processamento:** `tools/build_data.py` lê o CSV, normaliza valores e gera resumos, distribuições, páginas iniciais, partições de registros e recursos geográficos. Essa etapa usa pandas e acontece fora das requisições do site.
 - **Arquivos publicados:** `public/` é o diretório de Static Assets configurado no Wrangler. Os recursos em `public/data/` são públicos; não devem conter segredos nem dados privados.
 - **Worker e API:** `src/worker.py` expõe as rotas Flask `/api/*`. O binding `ASSETS` lê os JSONs e GeoJSONs publicados. Resumos e o manifesto de registros são mantidos em cache durante a vida de uma instância do Worker.
+- **Consultas detalhadas do analista:** podem usar Cloudflare D1 pelo binding `DB`. Os JSONs continuam alimentando o dashboard; distribuições e consultas agregadas preparadas não migram para o banco.
 - **Interface:** `templates/index.html`, `static/script.js` e `static/style.css` são as cópias de desenvolvimento. O Wrangler publica a interface e os arquivos estáticos correspondentes em `public/`. Ao alterar a interface, as cópias `templates/index.html` / `public/index.html`, `static/script.js` / `public/static/script.js` e `static/style.css` / `public/static/style.css` devem permanecer sincronizadas; no HTML, os caminhos de assets podem diferir entre o template Flask e a versão estática.
 - **Mapa:** Leaflet desenha as geometrias vetoriais próprias do projeto. Chart.js cria os gráficos; bibliotecas e fontes da interface são carregadas por CDNs. O mapa não depende de tiles de mapa-base externos.
 
@@ -112,7 +113,7 @@ O fluxo de uma pergunta é:
 2. A pergunta é enviada a `POST /api/analista/perguntar`. O Worker valida que há um texto e limita a pergunta a 500 caracteres.
 3. Workers AI seleciona uma ou mais ferramentas de domínio — resumo, comparação de UFs, causas, série, distribuição, análise de registros ou recusa.
 4. O Worker valida os argumentos e calcula ou carrega os resultados dos JSONs preparados. O plano pode conter até cinco consultas, no máximo duas delas detalhadas.
-5. Para registros, `analisar_registros` combina filtros exatos em até dez campos, intervalos inclusivos de data ou km, agrupamento por campo ou amostra de linhas. É necessário informar ano ou UF; cada busca pode examinar no máximo 40.000 registros e devolver até dez grupos ou exemplos. A API valida os campos, tipos e limites antes de ler os blocos.
+5. Para registros, `analisar_registros` combina filtros exatos em até dez campos, intervalos inclusivos de data ou km, agrupamento por campo ou amostra de linhas. É necessário informar ano ou UF e são devolvidos até dez grupos ou exemplos. Com o binding D1 configurado, o Worker executa consultas SQL fixas e parametrizadas; sem ele, mantém o leitor JSON atual, que limita cada busca a 40.000 registros. A API valida campos, tipos e limites antes de consultar qualquer origem. O modelo não escreve nem executa SQL.
 6. Um segundo passo de Workers AI redige uma explicação em português a partir somente dos resultados. A resposta não deve inventar números nem transformar associação em causalidade.
 7. A API devolve a resposta, as consultas, os filtros, os resultados e a fonte em campos separados. A interface mostra o texto e permite abrir os detalhes da consulta e da fonte.
 
@@ -121,6 +122,32 @@ Os filtros globais do dashboard não são aplicados automaticamente à pergunta:
 O modelo configurado é `@cf/zai-org/glm-4.7-flash`, vinculado pelo binding `AI`. O planejamento tem limite de 512 tokens de conclusão e a síntese, de 700; a resposta textual é limitada a 2.000 caracteres. O binding e a variável `ANALYST_AI_ENABLED` são declarados em `wrangler.jsonc`.
 
 O endpoint de perguntas usa o Rate Limiting API do Workers, configurado para cinco chamadas por minuto por chave de IP. É um controle operacional aproximado, não um teto global ou diário de consumo: a aplicação não implementa um orçamento rígido de gastos. O uso de Workers AI deve ser acompanhado no painel da Cloudflare; a aplicação não mantém um registro próprio de consumo nem usa AI Gateway ou armazenamento próprio de conversas. Workers Observability está habilitado para observabilidade de invocações e exceções. Limites, retenção e cobrança dependem da configuração e do plano da Cloudflare.
+
+### Consultas detalhadas com Cloudflare D1
+
+D1 é uma origem opcional para as consultas detalhadas do analista, não para o dashboard inteiro. `GET /api/registros`, indicadores, distribuições e consultas agregadas continuam lendo os JSONs preparados. Quando o binding `DB` estiver disponível, somente a ferramenta `analisar_registros` usa D1; sem ele, o Worker preserva o caminho JSON existente. Os argumentos continuam sujeitos à mesma validação e viram parâmetros de consultas construídas pelo código, nunca SQL fornecido pelo modelo.
+
+A integração inclui o esquema em `migrations/`, índices em uma segunda migração e `tools/build_d1_seed.py`, que transforma os registros JSON preparados em arquivos SQL retomáveis. A ferramenta de preparação não cria banco nem envia dados. Nesta branch, o banco remoto `dashboard-acidentes-prf` já foi criado, as duas migrações foram aplicadas e o binding `DB` em `wrangler.jsonc` aponta para o ID real. A carga foi conferida no D1: 547.347 registros e 547.347 IDs únicos. Ainda não houve deploy; a versão publicada do Worker só usará o D1 depois de um deploy autorizado separadamente.
+
+Para provisionar um novo banco ou repetir o processo em outro ambiente:
+
+1. Crie o banco D1 na conta Cloudflare e adicione à configuração Wrangler um binding com o nome e o `database_id` real:
+
+   ```jsonc
+   "d1_databases": [
+     {
+       "binding": "DB",
+       "database_name": "dashboard-acidentes-prf",
+       "database_id": "ID_REAL_DO_BANCO",
+       "migrations_dir": "migrations"
+     }
+   ]
+   ```
+
+2. Gere os arquivos SQL a partir de `public/data/records/`, já preparado por `tools/build_data.py`, usando `python tools/build_d1_seed.py`. A saída padrão é `build/d1-seed/`, ignorada pelo Git; a ferramenta recusa uma pasta de saída que não esteja vazia.
+3. Aplique as migrações com `wrangler d1 migrations apply dashboard-acidentes-prf --remote` e importe sequencialmente cada `records-*.sql` com `wrangler d1 execute dashboard-acidentes-prf --remote --file build/d1-seed/records-0001.sql`. Confira `SELECT COUNT(*) FROM records` contra o `total_registros` do manifesto antes de habilitar o binding no ambiente publicado.
+
+A preparação contém 547.347 registros. A validação local dos arquivos SQL produziu um SQLite de 343,2 MiB e confirmou IDs distintos. Na carga remota desta branch, o Wrangler informou 361.828.352 bytes (aproximadamente 345 MiB) e a contagem foi confirmada; o tamanho pode variar conforme os dados e índices. O plano Free do D1 permite 100.000 linhas gravadas por dia e 500 MB por banco. Antes de provisionar ou carregar outro banco, confira os [limites](https://developers.cloudflare.com/d1/platform/limits/) e [preços](https://developers.cloudflare.com/d1/platform/pricing/) atuais e estime armazenamento e gravações para o plano da conta.
 
 ## Fontes, testes e estrutura do repositório
 
@@ -134,12 +161,15 @@ Principais diretórios e arquivos:
 | `src/analyst_ai.py` | Ferramentas do modelo, limites, validação do plano e síntese das respostas. |
 | `src/analyst_queries.py` | Operações determinísticas sobre resumos e distribuições. |
 | `src/record_queries.py` | Paginação, filtros, agrupamentos e amostras dos registros completos. |
+| `src/d1_record_queries.py` | Consultas detalhadas parametrizadas no binding D1. |
 | `src/data_schema.py` | Esquema comum de campos, dimensões e métricas. |
 | `tools/build_data.py` | Pré-processamento e geração de JSON/GeoJSON. |
+| `tools/build_d1_seed.py` | Exportação dos registros JSON preparados para SQL em lotes retomáveis. |
+| `migrations/` | Esquema e índices destinados ao D1. |
 | `templates/`, `static/` | Interface de origem. |
 | `public/` | Interface publicada e dados públicos preparados. |
 | `tests/` | Testes unitários e casos de referência do analista. |
-| `wrangler.jsonc` | Configuração do Worker, Static Assets, Workers AI, rate limit e observabilidade. |
+| `wrangler.jsonc` | Configuração do Worker, Static Assets, Workers AI, rate limit, observabilidade e binding D1. |
 
 O desenvolvimento combinou decisões e iterações do autor com o uso do **ChatGPT (modelo GPT-6, acessado pelo Codex)** como ferramenta de apoio. A IA auxiliou na implementação de funcionalidades, investigação de problemas, ajustes de responsividade e documentação. O autor definiu objetivos e prioridades, avaliou sugestões e conduziu a evolução do produto.
 

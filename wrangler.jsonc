@@ -7,6 +7,14 @@
   "ai": {
     "binding": "AI"
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dashboard-acidentes-prf",
+      "database_id": "f17870ea-3bae-4ad9-b930-89901e4501bd",
+      "migrations_dir": "migrations"
+    }
+  ],
   "ratelimits": [
     {
       "name": "ANALYST_RATE_LIMITER",

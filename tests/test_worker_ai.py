@@ -169,6 +169,90 @@ class WorkerAITests(unittest.TestCase):
         self.assertIn("Dados PRF pré-processados", payload["fonte"])
         self.assertEqual(len(ai_calls), 2)
 
+    def test_d1_binding_handles_detailed_deterministic_queries(self):
+        calls = []
+
+        class FakeRows:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def to_py(self):
+                return self.rows
+
+        class FakeStatement:
+            def __init__(self, sql):
+                self.sql = sql
+                self.parameters = ()
+
+            def bind(self, *parameters):
+                self.parameters = parameters
+                return self
+
+            def all(self):
+                calls.append((self.sql, self.parameters))
+                if "total_categorias" in self.sql:
+                    rows = [{"total_categorias": 1}]
+                elif "GROUP BY" in self.sql:
+                    rows = [{
+                        "valor": "Acúmulo de água",
+                        "acidentes": 1,
+                        "mortes": 1,
+                        "feridos": 1,
+                        "feridos_leves": 1,
+                        "feridos_graves": 0,
+                        "pessoas": 3,
+                        "ilesos": 1,
+                        "ignorados": 0,
+                        "veiculos": 2,
+                    }]
+                else:
+                    rows = [{
+                        "acidentes": 1,
+                        "mortes": 1,
+                        "feridos": 1,
+                        "feridos_leves": 1,
+                        "feridos_graves": 0,
+                        "pessoas": 3,
+                        "ilesos": 1,
+                        "ignorados": 0,
+                        "veiculos": 2,
+                    }]
+                return types.SimpleNamespace(results=FakeRows(rows))
+
+        database = types.SimpleNamespace(
+            prepare=lambda sql: FakeStatement(sql)
+        )
+        env = types.SimpleNamespace(DB=database)
+        client = self.worker.app.test_client()
+        with (
+            patch.object(self.worker, "load_summaries", return_value={}),
+            patch.object(
+                self.worker,
+                "load_record_manifest",
+                side_effect=AssertionError("D1 must not read the JSON manifest"),
+            ),
+        ):
+            response = client.post(
+                "/api/analista/consulta",
+                json={
+                    "operacao": "analisar_registros",
+                    "ano": 2023,
+                    "uf": "MG",
+                    "agrupar_por": "causa_acidente",
+                    "metrica": "acidentes",
+                    "limite": 1,
+                },
+                environ_overrides={"workers.env": env},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        result = response.get_json()
+        self.assertEqual(result["resultado"][0]["valor"], "Acúmulo de água")
+        self.assertEqual(result["total_registros"], 1)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("ano = ?", calls[0][0])
+        self.assertIn("uf_norm = ?", calls[0][0])
+
     def test_ai_can_analyze_filtered_record_details(self):
         plan = {
             "choices": [{

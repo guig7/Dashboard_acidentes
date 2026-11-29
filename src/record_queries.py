@@ -1,6 +1,7 @@
 """Validated pagination over the prepared full-record JSON assets."""
 
 from datetime import datetime
+from dataclasses import dataclass
 import math
 import re
 import unicodedata
@@ -63,6 +64,23 @@ class RecordScopeError(RecordValidationError):
 
 class RecordDataError(ValueError):
     """Raised when the prepared record manifest or a shard is inconsistent."""
+
+
+@dataclass(frozen=True)
+class ValidatedRecordAnalysis:
+    year: int | None
+    state: str | None
+    filters: Mapping[str, object]
+    start_date: datetime | None
+    end_date: datetime | None
+    km_min: float | None
+    km_max: float | None
+    group_by: str | None
+    metric: str
+    limit: int
+    fields: tuple[str, ...]
+    data_start: str | None
+    data_end: str | None
 
 
 def query_records(
@@ -150,59 +168,18 @@ def analyze_records(
     payload: object,
     load_chunk: Callable[[str], object],
 ) -> dict[str, object]:
-    query = _as_mapping(payload, "A consulta de registros deve ser um objeto JSON.")
-    _check_query_fields(
-        query,
-        {
-            "operacao", "ano", "uf", "filtros", "data_inicio", "data_fim",
-            "km_min", "km_max", "agrupar_por", "metrica", "limite", "campos",
-        },
-    )
-    year = _validate_year(query.get("ano"))
-    state = _validate_state(query.get("uf"))
-    filters = _validate_record_filters(query.get("filtros", {}))
-    start_date = _validate_date(query.get("data_inicio"), "data_inicio")
-    end_date = _validate_date(query.get("data_fim"), "data_fim")
-    if start_date is not None and end_date is not None and start_date > end_date:
-        raise RecordValidationError("'data_inicio' deve ser anterior a 'data_fim'.")
-    km_min = _validate_number(query.get("km_min"), "km_min")
-    km_max = _validate_number(query.get("km_max"), "km_max")
-    if km_min is not None and km_max is not None and km_min > km_max:
-        raise RecordValidationError("'km_min' deve ser menor ou igual a 'km_max'.")
-
-    exact_date = filters.get("data_inversa")
-    if year is None and isinstance(exact_date, str):
-        parsed_date = _parse_date(exact_date)
-        if parsed_date is not None:
-            year = parsed_date.year if parsed_date.year in YEARS else None
-    if year is None and start_date is not None and end_date is not None:
-        if start_date.year == end_date.year and start_date.year in YEARS:
-            year = start_date.year
-
-    if year is None and state is None:
-        raise RecordScopeError(
-            "Para buscar registros individuais, informe um ano ou uma UF."
-        )
-
-    group_by_value = query.get("agrupar_por")
-    if group_by_value is not None and (
-        not isinstance(group_by_value, str)
-        or group_by_value not in RECORD_GROUPABLE_FIELDS
-    ):
-        raise RecordValidationError("'agrupar_por' contém um campo não suportado.")
-    group_by = cast(str | None, group_by_value)
-
-    metric = query.get("metrica", "acidentes")
-    if not isinstance(metric, str) or metric not in _ANALYSIS_METRIC_FIELDS:
-        raise RecordValidationError("Métrica inválida para a análise dos registros.")
-    limit = _validate_integer(
-        query.get("limite"),
-        "limite",
-        1,
-        MAX_ANALYSIS_RESULTS,
-        DEFAULT_ANALYSIS_LIMIT,
-    )
-    fields = _validate_output_fields(query.get("campos"), group_by)
+    analysis = validate_record_analysis(payload)
+    year = analysis.year
+    state = analysis.state
+    filters = analysis.filters
+    start_date = analysis.start_date
+    end_date = analysis.end_date
+    km_min = analysis.km_min
+    km_max = analysis.km_max
+    group_by = analysis.group_by
+    metric = analysis.metric
+    limit = analysis.limit
+    fields = analysis.fields
 
     columns, chunk_size, partitions, declared_total = _validate_manifest(manifest)
     if not set(RECORD_COLUMNS).issubset(columns):
@@ -266,8 +243,8 @@ def analyze_records(
         "ano": year,
         "uf": state,
         "filtros": dict(filters),
-        "data_inicio": query.get("data_inicio"),
-        "data_fim": query.get("data_fim"),
+        "data_inicio": analysis.data_start,
+        "data_fim": analysis.data_end,
         "km_min": km_min,
         "km_max": km_max,
     }
@@ -297,6 +274,78 @@ def analyze_records(
         "total_registros": matched_count,
         "resultado": {"totais": totals, "registros": samples},
     }
+
+
+def validate_record_analysis(payload: object) -> ValidatedRecordAnalysis:
+    query = _as_mapping(payload, "A consulta de registros deve ser um objeto JSON.")
+    _check_query_fields(
+        query,
+        {
+            "operacao", "ano", "uf", "filtros", "data_inicio", "data_fim",
+            "km_min", "km_max", "agrupar_por", "metrica", "limite", "campos",
+        },
+    )
+    year = _validate_year(query.get("ano"))
+    state = _validate_state(query.get("uf"))
+    filters = _validate_record_filters(query.get("filtros", {}))
+    start_date = _validate_date(query.get("data_inicio"), "data_inicio")
+    end_date = _validate_date(query.get("data_fim"), "data_fim")
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise RecordValidationError("'data_inicio' deve ser anterior a 'data_fim'.")
+    km_min = _validate_number(query.get("km_min"), "km_min")
+    km_max = _validate_number(query.get("km_max"), "km_max")
+    if km_min is not None and km_max is not None and km_min > km_max:
+        raise RecordValidationError("'km_min' deve ser menor ou igual a 'km_max'.")
+
+    exact_date = filters.get("data_inversa")
+    if year is None and isinstance(exact_date, str):
+        parsed_date = _parse_date(exact_date)
+        if parsed_date is not None:
+            year = parsed_date.year if parsed_date.year in YEARS else None
+    if year is None and start_date is not None and end_date is not None:
+        if start_date.year == end_date.year and start_date.year in YEARS:
+            year = start_date.year
+
+    if year is None and state is None:
+        raise RecordScopeError(
+            "Para buscar registros individuais, informe um ano ou uma UF."
+        )
+
+    group_by_value = query.get("agrupar_por")
+    if group_by_value is not None and (
+        not isinstance(group_by_value, str)
+        or group_by_value not in RECORD_GROUPABLE_FIELDS
+    ):
+        raise RecordValidationError("'agrupar_por' contém um campo não suportado.")
+    group_by = cast(str | None, group_by_value)
+
+    metric = query.get("metrica", "acidentes")
+    if not isinstance(metric, str) or metric not in _ANALYSIS_METRIC_FIELDS:
+        raise RecordValidationError("Métrica inválida para a análise dos registros.")
+    limit = _validate_integer(
+        query.get("limite"),
+        "limite",
+        1,
+        MAX_ANALYSIS_RESULTS,
+        DEFAULT_ANALYSIS_LIMIT,
+    )
+    fields = _validate_output_fields(query.get("campos"), group_by)
+
+    return ValidatedRecordAnalysis(
+        year=year,
+        state=state,
+        filters=filters,
+        start_date=start_date,
+        end_date=end_date,
+        km_min=km_min,
+        km_max=km_max,
+        group_by=group_by,
+        metric=metric,
+        limit=limit,
+        fields=fields,
+        data_start=cast(str | None, query.get("data_inicio")),
+        data_end=cast(str | None, query.get("data_fim")),
+    )
 
 
 def _validate_manifest(

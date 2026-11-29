@@ -16,6 +16,7 @@ from analyst_ai import (
 )
 from analyst_queries import QueryDataError, QueryValidationError, execute_query
 from data_schema import ANALYTIC_DIMENSIONS
+from d1_record_queries import analyze_d1_records
 from record_queries import (
     RecordDataError,
     RecordValidationError,
@@ -112,6 +113,22 @@ def load_record_chunk(path):
 
 
 def analyze_prepared_records(query):
+    env = request.environ["workers.env"]
+    database = getattr(env, "DB", None)
+    if database is not None:
+        def execute_d1(sql, parameters):
+            statement = database.prepare(sql)
+            if parameters:
+                statement = statement.bind(*parameters)
+            result = run_sync(statement.all())
+            rows = getattr(result, "results", None)
+            if rows is not None and hasattr(rows, "to_py"):
+                rows = rows.to_py()
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise RecordDataError("A consulta D1 retornou linhas inválidas.")
+            return rows
+
+        return analyze_d1_records(query, execute_d1)
     return analyze_records(
         load_record_manifest(),
         query,
@@ -253,7 +270,7 @@ def perguntar_analista():
         )
     except AnalystAIError as error:
         abort(502, description=str(error))
-    except QueryDataError as error:
+    except (QueryDataError, RecordDataError) as error:
         abort(503, description=str(error))
     return jsonify(result)
 
