@@ -217,6 +217,35 @@ class D1RecordQueryTests(unittest.TestCase):
             )
         self.assertEqual(list(oversized_dir.iterdir()), [])
 
+    def test_replace_seed_emits_an_explicit_reset_before_imports(self):
+        replacement_dir = Path(self.temporary_directory.name) / "replacement"
+        metadata = export_seed(
+            self.records_dir,
+            replacement_dir,
+            rows_per_file=2,
+            replace_existing=True,
+        )
+        self.connection.execute("INSERT INTO records (id) VALUES ('stale-record')")
+        self.connection.executescript(
+            (replacement_dir / metadata["reset_sql"]).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            self.connection.execute("SELECT COUNT(*) FROM records").fetchone()[0],
+            0,
+        )
+
+        for filename in metadata["ordem_de_carga"][1:]:
+            self.connection.executescript(
+                (replacement_dir / filename).read_text(encoding="utf-8")
+            )
+
+        identifiers = {
+            row[0] for row in self.connection.execute("SELECT id FROM records")
+        }
+        self.assertEqual(identifiers, {"1", "2", "3"})
+        self.assertEqual(metadata["ordem_de_carga"][0], "reset.sql")
+        self.assertEqual(metadata["total_registros"], len(identifiers))
+
 
 if __name__ == "__main__":
     unittest.main()

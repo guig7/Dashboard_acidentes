@@ -121,13 +121,13 @@ Os filtros globais do dashboard não são aplicados automaticamente à pergunta:
 
 O modelo configurado é `@cf/zai-org/glm-4.7-flash`, vinculado pelo binding `AI`. O planejamento tem limite de 512 tokens de conclusão e a síntese, de 700; a resposta textual é limitada a 2.000 caracteres. O binding e a variável `ANALYST_AI_ENABLED` são declarados em `wrangler.jsonc`.
 
-O endpoint de perguntas usa o Rate Limiting API do Workers, configurado para cinco chamadas por minuto por chave de IP. É um controle operacional aproximado, não um teto global ou diário de consumo: a aplicação não implementa um orçamento rígido de gastos. O uso de Workers AI deve ser acompanhado no painel da Cloudflare; a aplicação não mantém um registro próprio de consumo nem usa AI Gateway ou armazenamento próprio de conversas. Workers Observability está habilitado para observabilidade de invocações e exceções. Limites, retenção e cobrança dependem da configuração e do plano da Cloudflare.
+O endpoint de perguntas usa o Rate Limiting API do Workers, configurado para cinco chamadas por minuto por chave de IP. É um controle operacional aproximado, não um teto global ou diário de consumo: a aplicação não implementa um orçamento rígido de gastos. Além da observabilidade do Worker, cada pergunta gera um evento estruturado com duração, resultado, ferramentas acionadas, chamadas ao modelo e consultas D1; o evento não inclui o texto da pergunta nem o IP. O uso de Workers AI deve ser acompanhado no painel da Cloudflare. A aplicação não mantém conversas, não envia prompts ao AI Gateway e não aplica um orçamento global rígido. Limites, retenção e cobrança dependem da configuração e do plano da Cloudflare.
 
 ### Consultas detalhadas com Cloudflare D1
 
 D1 é uma origem opcional para as consultas detalhadas do analista, não para o dashboard inteiro. `GET /api/registros`, indicadores, distribuições e consultas agregadas continuam lendo os JSONs preparados. Quando o binding `DB` estiver disponível, somente a ferramenta `analisar_registros` usa D1; sem ele, o Worker preserva o caminho JSON existente. Os argumentos continuam sujeitos à mesma validação e viram parâmetros de consultas construídas pelo código, nunca SQL fornecido pelo modelo.
 
-A integração inclui o esquema em `migrations/`, índices em uma segunda migração e `tools/build_d1_seed.py`, que transforma os registros JSON preparados em arquivos SQL retomáveis. A ferramenta de preparação não cria banco nem envia dados. Nesta branch, o banco remoto `dashboard-acidentes-prf` já foi criado, as duas migrações foram aplicadas e o binding `DB` em `wrangler.jsonc` aponta para o ID real. A carga foi conferida no D1: 547.347 registros e 547.347 IDs únicos. Ainda não houve deploy; a versão publicada do Worker só usará o D1 depois de um deploy autorizado separadamente.
+A integração inclui o esquema em `migrations/`, índices em uma segunda migração e `tools/build_d1_seed.py`, que transforma os registros JSON preparados em arquivos SQL retomáveis. A ferramenta de preparação não cria banco nem envia dados. O banco remoto `dashboard-acidentes-prf` foi criado, as migrações foram aplicadas e o binding `DB` em `wrangler.jsonc` aponta para ele. A carga foi conferida no D1: 547.347 registros e 547.347 IDs únicos. O Worker com D1 foi publicado e verificado.
 
 Para provisionar um novo banco ou repetir o processo em outro ambiente:
 
@@ -144,14 +144,14 @@ Para provisionar um novo banco ou repetir o processo em outro ambiente:
    ]
    ```
 
-2. Gere os arquivos SQL a partir de `public/data/records/`, já preparado por `tools/build_data.py`, usando `python tools/build_d1_seed.py`. A saída padrão é `build/d1-seed/`, ignorada pelo Git; a ferramenta recusa uma pasta de saída que não esteja vazia.
-3. Aplique as migrações com `wrangler d1 migrations apply dashboard-acidentes-prf --remote` e importe sequencialmente cada `records-*.sql` com `wrangler d1 execute dashboard-acidentes-prf --remote --file build/d1-seed/records-0001.sql`. Confira `SELECT COUNT(*) FROM records` contra o `total_registros` do manifesto antes de habilitar o binding no ambiente publicado.
+2. Gere os arquivos SQL a partir de `public/data/records/`, já preparado por `tools/build_data.py`, usando `python tools/build_d1_seed.py`. A saída padrão é `build/d1-seed/`, ignorada pelo Git; a ferramenta recusa uma pasta de saída que não esteja vazia. Para substituir um conjunto carregado, use `--replace-existing`; o manifesto gerado indicará `reset.sql` como primeira etapa e listará a ordem de importação.
+3. Aplique as migrações com `wrangler d1 migrations apply dashboard-acidentes-prf --remote` e importe sequencialmente cada arquivo listado em `manifest.json`. Execute `reset.sql` somente no banco isolado de preparação e carregue todos os lotes antes de validar contagens e IDs. Não limpe a tabela em uso pelo site: isso deixaria as consultas detalhadas incompletas durante a recarga. Troque o binding para a base preparada após a validação e faça o deploy correspondente.
 
 A preparação contém 547.347 registros. A validação local dos arquivos SQL produziu um SQLite de 343,2 MiB e confirmou IDs distintos. Na carga remota desta branch, o Wrangler informou 361.828.352 bytes (aproximadamente 345 MiB) e a contagem foi confirmada; o tamanho pode variar conforme os dados e índices. O plano Free do D1 permite 100.000 linhas gravadas por dia e 500 MB por banco. Antes de provisionar ou carregar outro banco, confira os [limites](https://developers.cloudflare.com/d1/platform/limits/) e [preços](https://developers.cloudflare.com/d1/platform/pricing/) atuais e estime armazenamento e gravações para o plano da conta.
 
 ## Fontes, testes e estrutura do repositório
 
-Os testes cobrem o pré-processamento, a validação e execução de consultas, a paginação de registros, os limites da análise detalhada, o contrato do Worker e perguntas de referência com resultados esperados. As perguntas de referência incluem exemplos que devem ser recusados, como previsão futura ou risco sem denominador de exposição.
+Os testes cobrem o pré-processamento, a validação e execução de consultas, a paginação de registros, os limites da análise detalhada, os filtros macro da API, perguntas de referência e a sincronização dos assets fonte/publicados. O GitHub Actions executa a suíte em cada push para `main` ou branches `codex/**` e em pull requests para `main`. O avaliador opcional `tools/evaluate_analyst.py` compara respostas reais do Worker com casos de referência e informa acerto, ferramenta escolhida e latência; ele chama o endpoint de IA e respeita o limite por IP com uma pausa entre perguntas. Consulte o [guia de operação e avaliação](docs/operations.md) para atualizar dados do D1, executar as avaliações e interpretar os logs.
 
 Principais diretórios e arquivos:
 
@@ -165,6 +165,7 @@ Principais diretórios e arquivos:
 | `src/data_schema.py` | Esquema comum de campos, dimensões e métricas. |
 | `tools/build_data.py` | Pré-processamento e geração de JSON/GeoJSON. |
 | `tools/build_d1_seed.py` | Exportação dos registros JSON preparados para SQL em lotes retomáveis. |
+| `tools/evaluate_analyst.py` | Avaliação opt-in das respostas do analista publicado usando perguntas de referência. |
 | `migrations/` | Esquema e índices destinados ao D1. |
 | `templates/`, `static/` | Interface de origem. |
 | `public/` | Interface publicada e dados públicos preparados. |

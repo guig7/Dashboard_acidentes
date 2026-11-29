@@ -1,6 +1,7 @@
 """Cloudflare Worker entry point for the PRF dashboard."""
 
 import json
+import time
 
 from flask import Flask, Response, abort, jsonify, request
 from js import Object
@@ -112,23 +113,35 @@ def load_record_chunk(path):
         raise RecordDataError("Bloco de registros inválido.") from error
 
 
-def analyze_prepared_records(query):
+def analyze_prepared_records(query, telemetry=None):
     env = request.environ["workers.env"]
     database = getattr(env, "DB", None)
     if database is not None:
         def execute_d1(sql, parameters):
-            statement = database.prepare(sql)
-            if parameters:
-                statement = statement.bind(*parameters)
-            result = run_sync(statement.all())
-            rows = getattr(result, "results", None)
-            if rows is not None and hasattr(rows, "to_py"):
-                rows = rows.to_py()
-            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-                raise RecordDataError("A consulta D1 retornou linhas inválidas.")
-            return rows
+            started_at = time.perf_counter()
+            try:
+                statement = database.prepare(sql)
+                if parameters:
+                    statement = statement.bind(*parameters)
+                result = run_sync(statement.all())
+                rows = getattr(result, "results", None)
+                if rows is not None and hasattr(rows, "to_py"):
+                    rows = rows.to_py()
+                if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                    raise RecordDataError("A consulta D1 retornou linhas inválidas.")
+                return rows
+            finally:
+                if telemetry is not None:
+                    telemetry["d1_queries"] += 1
+                    telemetry["d1_duration_ms"] += round(
+                        (time.perf_counter() - started_at) * 1000
+                    )
 
+        if telemetry is not None:
+            telemetry["record_backend"] = "d1"
         return analyze_d1_records(query, execute_d1)
+    if telemetry is not None:
+        telemetry["record_backend"] = "json"
     return analyze_records(
         load_record_manifest(),
         query,
@@ -255,10 +268,49 @@ def perguntar_analista():
     if not bool(rate_limit_success):
         abort(429, description="Limite de consultas atingido. Tente novamente em um minuto.")
 
+    started_at = time.perf_counter()
+    telemetry = {
+        "ai_calls": 0,
+        "ai_duration_ms": 0,
+        "d1_queries": 0,
+        "d1_duration_ms": 0,
+        "record_backend": None,
+        "operations": [],
+    }
+    outcome = "error"
+
+    def log_analyst_event():
+        event = {
+            "event": "analyst_request",
+            "outcome": outcome,
+            "http_status": {
+                "respondida": 200,
+                "recusada": 200,
+                "ai_error": 502,
+                "data_error": 503,
+                "unexpected_error": 500,
+            }.get(outcome),
+            "duration_ms": round((time.perf_counter() - started_at) * 1000),
+            **telemetry,
+        }
+        ray_id = request.headers.get("CF-Ray")
+        if ray_id:
+            event["ray_id"] = ray_id
+        app.logger.info(json.dumps(event, ensure_ascii=False, sort_keys=True))
+
     def infer(options):
-        js_options = to_js(options, dict_converter=Object.fromEntries)
-        response = run_sync(ai_binding.run(MODEL_ID, js_options))
-        return response
+        inference_started_at = time.perf_counter()
+        telemetry["ai_calls"] += 1
+        try:
+            js_options = to_js(options, dict_converter=Object.fromEntries)
+            return run_sync(ai_binding.run(MODEL_ID, js_options))
+        finally:
+            telemetry["ai_duration_ms"] += round(
+                (time.perf_counter() - inference_started_at) * 1000
+            )
+
+    def analyze_records_for_request(query):
+        return analyze_prepared_records(query, telemetry)
 
     try:
         result = analyze_question(
@@ -266,13 +318,27 @@ def perguntar_analista():
             load_summaries(),
             infer,
             distribution_loader=load_analytics_dimension,
-            record_analyzer=analyze_prepared_records,
+            record_analyzer=analyze_records_for_request,
         )
     except AnalystAIError as error:
+        outcome = "ai_error"
         abort(502, description=str(error))
     except (QueryDataError, RecordDataError) as error:
+        outcome = "data_error"
         abort(503, description=str(error))
-    return jsonify(result)
+    except Exception:
+        outcome = "unexpected_error"
+        raise
+    else:
+        outcome = result.get("status", "success")
+        telemetry["operations"] = [
+            item["operacao"]
+            for item in result.get("consultas", [])
+            if isinstance(item, dict) and isinstance(item.get("operacao"), str)
+        ]
+        return jsonify(result)
+    finally:
+        log_analyst_event()
 
 
 @app.get("/api/mapa")

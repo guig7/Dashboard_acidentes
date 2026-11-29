@@ -180,7 +180,12 @@ class SeedWriter:
         self.file_rows = 0
 
 
-def export_seed(records_dir, output_dir, rows_per_file=DEFAULT_ROWS_PER_FILE):
+def export_seed(
+    records_dir,
+    output_dir,
+    rows_per_file=DEFAULT_ROWS_PER_FILE,
+    replace_existing=False,
+):
     if isinstance(rows_per_file, bool) or not isinstance(rows_per_file, int) or rows_per_file < 1:
         raise ValueError("'rows-per-file' deve ser um inteiro positivo.")
     manifest_path = records_dir / "manifest.json"
@@ -244,11 +249,21 @@ def export_seed(records_dir, output_dir, rows_per_file=DEFAULT_ROWS_PER_FILE):
         raise ValueError(
             f"O manifesto declara {expected_total} linhas, mas foram lidas {row_number}."
         )
+    if replace_existing:
+        (output_dir / "reset.sql").write_text(
+            "DELETE FROM records;\n",
+            encoding="utf-8",
+        )
     metadata = {
         "total_registros": row_number,
         "arquivos": files,
         "observacao": "INSERT OR IGNORE permite retomar a carga sem duplicar IDs.",
     }
+    if replace_existing:
+        metadata["reset_sql"] = "reset.sql"
+        metadata["ordem_de_carga"] = ["reset.sql"] + [
+            item["path"] for item in files
+        ]
     (output_dir / "manifest.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -276,11 +291,20 @@ def main():
         default=DEFAULT_ROWS_PER_FILE,
         help="Quantidade máxima de linhas por arquivo SQL.",
     )
+    parser.add_argument(
+        "--replace-existing",
+        action="store_true",
+        help=(
+            "Gera reset.sql para limpar registros antigos antes de importar "
+            "a nova versão do conjunto."
+        ),
+    )
     args = parser.parse_args()
     result = export_seed(
         args.records_dir.resolve(),
         args.output_dir.resolve(),
         args.rows_per_file,
+        replace_existing=args.replace_existing,
     )
     print(
         f"Exportados {result['total_registros']:,} registros em "

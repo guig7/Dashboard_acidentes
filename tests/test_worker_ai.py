@@ -143,7 +143,7 @@ class WorkerAITests(unittest.TestCase):
                 "load_analytics_dimension",
                 side_effect=load_distribution,
             ),
-        ):
+        ), self.assertLogs(self.worker.app.logger, level="INFO") as captured_logs:
             response = self.worker.app.test_client().post(
                 "/api/analista/perguntar",
                 json={
@@ -152,7 +152,10 @@ class WorkerAITests(unittest.TestCase):
                         "nesse período?"
                     ),
                 },
-                environ_overrides={"workers.env": env},
+                environ_overrides={
+                    "workers.env": env,
+                    "HTTP_CF_CONNECTING_IP": "203.0.113.42",
+                },
             )
 
         self.assertEqual(response.status_code, 200)
@@ -168,6 +171,49 @@ class WorkerAITests(unittest.TestCase):
         self.assertNotIn("Fonte:", payload["resposta"])
         self.assertIn("Dados PRF pré-processados", payload["fonte"])
         self.assertEqual(len(ai_calls), 2)
+        event_line = next(
+            line for line in captured_logs.output if '"event": "analyst_request"' in line
+        )
+        event = json.loads(event_line.split("INFO in worker:", 1)[-1].strip())
+        self.assertEqual(event["outcome"], "respondida")
+        self.assertEqual(event["ai_calls"], 2)
+        self.assertEqual(event["d1_queries"], 0)
+        self.assertNotIn("203.0.113.42", event_line)
+        self.assertNotIn("Qual estado teve", event_line)
+
+    def test_macro_filters_select_the_matching_summary_and_map_assets(self):
+        client = self.worker.app.test_client()
+        summaries = {
+            "year_2023_uf_MG": {"stats_gerais": {"total_acidentes": 17}},
+        }
+        with patch.object(self.worker, "load_summaries", return_value=summaries):
+            response = client.get("/api/stats_gerais?ano=2023&uf=mg")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"total_acidentes": 17})
+
+        requested_assets = []
+        asset_response = types.SimpleNamespace(
+            status=200,
+            bytes=lambda: b"[]",
+        )
+        with patch.object(
+            self.worker,
+            "asset_response",
+            side_effect=lambda path: requested_assets.append(path) or asset_response,
+        ):
+            response = client.get("/api/mapa?ano=2023&uf=mg")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(requested_assets, ["data/maps/year_2023_uf_MG.json"])
+
+    def test_macro_filter_api_rejects_invalid_year_and_state(self):
+        client = self.worker.app.test_client()
+        for query in ("ano=2016", "uf=XX"):
+            with self.subTest(query=query):
+                response = client.get(f"/api/stats_gerais?{query}")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("erro", response.get_json())
 
     def test_d1_binding_handles_detailed_deterministic_queries(self):
         calls = []

@@ -37,7 +37,8 @@ Não afirmar causalidade, previsão de acidentes ou risco por rodovia/grupo sem 
 - Limites atuais descritos no README e no código: texto da pergunta, chamadas por plano, chamadas detalhadas, escopo de registros, comprimento da resposta e rate limit por IP.
 - Respostas devem distinguir registros observados de causalidade ou risco, trazer filtros/fontes e recusar perguntas não suportadas, como previsão futura ou risco sem denominador de exposição.
 - Workers Observability está configurado. AI Gateway, armazenamento próprio de conversas e orçamento global rígido de tokens/custo não estão implementados.
-- Avaliação do analista deve usar perguntas de referência com ferramenta/filtros/resultados esperados; medir extração de filtros, fidelidade numérica, citações, recusas, latência e consumo. Não alegar métricas de qualidade não medidas.
+- `tests/fixtures/analyst_questions.json` é o conjunto versionado de referência. `tools/evaluate_analyst.py` mede ferramenta, filtros, resultado/recusa e latência contra o Worker real; não alegar qualidade antes de executar a avaliação.
+- Cada pergunta gera um evento `analyst_request` estruturado com latência, status, chamadas de IA e consultas D1, sem prompt nem IP. Workers Observability está configurado; AI Gateway, armazenamento de conversas e orçamento global rígido ainda não estão implementados.
 - RAG/Vectorize pode servir documentos de metodologia, não substituir consultas estruturadas para totais.
 
 ## Arquivos sincronizados e dados
@@ -47,6 +48,8 @@ Não afirmar causalidade, previsão de acidentes ou risco por rodovia/grupo sem 
 - static/style.css ↔ public/static/style.css.
 - Manter cópias pareadas sincronizadas; Wrangler publica public/.
 - Não regerar/remover grandes recursos em public/data sem conferir impacto.
+- `tools/build_d1_seed.py --replace-existing` gera `reset.sql`; usar somente em um D1 isolado, validar totais/IDs e então apontar/deployar o binding. Nunca limpar a base em uso pelo site.
+- O GitHub Actions executa `unittest` em push/pull request; a suíte também valida pares fonte/publicados.
 - Os limites padrão de amostragem do mapa estão em tools/build_data.py e descritos no README. Totais de resumos e pontos visíveis são conceitos diferentes.
 
 ## Preferências
