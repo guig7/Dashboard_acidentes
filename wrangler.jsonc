@@ -4,6 +4,34 @@
   "main": "src/worker.py",
   "compatibility_date": "2026-11-14",
   "compatibility_flags": ["python_workers"],
+  "ai": {
+    "binding": "AI"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dashboard-acidentes-prf",
+      "database_id": "f17870ea-3bae-4ad9-b930-89901e4501bd",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "ANALYST_RATE_LIMITER",
+      "namespace_id": "783641092",
+      "simple": {
+        "limit": 5,
+        "period": 60
+      }
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "vars": {
+    "ANALYST_AI_ENABLED": "true"
+  },
   "assets": {
     "directory": "./public/",
     "binding": "ASSETS",

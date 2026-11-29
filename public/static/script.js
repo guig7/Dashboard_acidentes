@@ -31,11 +31,55 @@ let roadGeometries      = new Map();
 let roadAccidents       = new Map();
 let availableRoads      = new Set();
 let mapLoadSequence     = 0;
+let filterReloadTimer   = null;
+let renderedMapFilterState = null;
+let analystEnabled = false;
+let distributionPage = 1;
+let distributionLoadSequence = 0;
+let recordsPage = 1;
+let recordsLoadSequence = 0;
+const RECORD_FIELD_LABELS = {
+    id: 'ID',
+    data_inversa: 'Data',
+    dia_semana: 'Dia da semana',
+    horario: 'Horário',
+    uf: 'UF',
+    br: 'BR',
+    km: 'Quilômetro',
+    municipio: 'Município',
+    causa_acidente: 'Causa registrada',
+    tipo_acidente: 'Tipo de acidente',
+    classificacao_acidente: 'Classificação do acidente',
+    fase_dia: 'Fase do dia',
+    sentido_via: 'Sentido da via',
+    condicao_metereologica: 'Condição meteorológica',
+    tipo_pista: 'Tipo de pista',
+    tracado_via: 'Traçado da via',
+    uso_solo: 'Uso do solo',
+    pessoas: 'Pessoas',
+    mortos: 'Mortos',
+    feridos_leves: 'Feridos leves',
+    feridos_graves: 'Feridos graves',
+    ilesos: 'Ilesos',
+    ignorados: 'Ignorados',
+    feridos: 'Feridos',
+    veiculos: 'Veículos',
+    latitude: 'Latitude',
+    longitude: 'Longitude',
+    regional: 'Regional',
+    delegacia: 'Delegacia',
+    uop: 'Unidade operacional'
+};
+const UF_IBGE_CODES = {
+    AC: '12', AL: '27', AP: '16', AM: '13', BA: '29', CE: '23', DF: '53', ES: '32', GO: '52',
+    MA: '21', MT: '51', MS: '50', MG: '31', PA: '15', PB: '25', PR: '41', PE: '26', PI: '22',
+    RJ: '33', RN: '24', RS: '43', RO: '11', RR: '14', SC: '42', SP: '35', SE: '28', TO: '17'
+};
 
 // ─── URL HELPERS ──────────────────────────────────────────────────────────────
-function getUrlComFiltros(basePath) {
-    const ano = document.getElementById('filter-ano').value;
-    const uf  = document.getElementById('filter-uf').value;
+function getUrlComFiltros(basePath, filters = null) {
+    const ano = filters?.ano ?? document.getElementById('filter-ano').value;
+    const uf  = filters?.uf ?? document.getElementById('filter-uf').value;
     const params = new URLSearchParams();
     if (ano) params.append('ano', ano);
     if (uf)  params.append('uf', uf);
@@ -52,22 +96,290 @@ function carregarTudo() {
     carregarHeatmapHorarios();
     carregarRankingEstados();
     carregarTopCausas();
+    carregarDistribuicao();
+    carregarRegistros();
     carregarMapa();
+}
+
+function agendarAtualizacaoFiltros() {
+    clearTimeout(filterReloadTimer);
+    filterReloadTimer = setTimeout(carregarTudo, 180);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
     setTimeout(carregarTudo, 120);
-    document.getElementById('filter-ano').addEventListener('change', carregarTudo);
-    document.getElementById('filter-uf').addEventListener('change', carregarTudo);
+    document.getElementById('filter-ano').addEventListener('change', agendarAtualizacaoFiltros);
+    document.getElementById('filter-uf').addEventListener('change', agendarAtualizacaoFiltros);
+    document.getElementById('distribution-dimension').addEventListener('change', () => carregarDistribuicao());
+    document.getElementById('distribution-metric').addEventListener('change', () => carregarDistribuicao());
+    document.getElementById('distribution-previous').addEventListener('click', () => {
+        if (distributionPage > 1) {
+            distributionPage -= 1;
+            carregarDistribuicao(false);
+        }
+    });
+    document.getElementById('distribution-next').addEventListener('click', () => {
+        distributionPage += 1;
+        carregarDistribuicao(false);
+    });
+    document.getElementById('records-previous').addEventListener('click', () => {
+        if (recordsPage > 1) {
+            recordsPage -= 1;
+            carregarRegistros(false);
+        }
+    });
+    document.getElementById('records-next').addEventListener('click', () => {
+        recordsPage += 1;
+        carregarRegistros(false);
+    });
     document.getElementById('filter-br').addEventListener('change', carregarMapa);
     document.querySelectorAll('[data-map-mode]').forEach(button => {
         button.addEventListener('click', () => setAccidentMode(button.dataset.mapMode));
     });
     carregarListaRodovias();
+    carregarStatusAnalista();
 });
 
 // ─── FORMATTERS ───────────────────────────────────────────────────────────────
 const formatNum = (n) => new Intl.NumberFormat('pt-BR').format(n);
+
+function formatRecordValue(value) {
+    return value === null || value === undefined || value === '' ? '—' : String(value);
+}
+
+function appendCell(row, value, className = '') {
+    const cell = document.createElement('td');
+    cell.textContent = formatRecordValue(value);
+    if (className) cell.className = className;
+    row.appendChild(cell);
+    return cell;
+}
+
+async function carregarDistribuicao(resetPage = true) {
+    if (resetPage) distributionPage = 1;
+    const sequence = ++distributionLoadSequence;
+    const status = document.getElementById('distribution-status');
+    const tbody = document.getElementById('distribution-table-body');
+    const previous = document.getElementById('distribution-previous');
+    const next = document.getElementById('distribution-next');
+    const pageStatus = document.getElementById('distribution-page-status');
+    const dimension = document.getElementById('distribution-dimension').value;
+    const metric = document.getElementById('distribution-metric').value;
+    status.textContent = 'Consultando a distribuição...';
+    status.dataset.state = 'loading';
+    tbody.innerHTML = '';
+    previous.disabled = true;
+    next.disabled = true;
+    pageStatus.textContent = '';
+
+    try {
+        const url = new URL(getUrlComFiltros('/api/distribuicao'), window.location.origin);
+        url.searchParams.set('dimensao', dimension);
+        url.searchParams.set('metrica', metric);
+        url.searchParams.set('pagina', String(distributionPage));
+        url.searchParams.set('por_pagina', '25');
+        const response = await fetch(url);
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) {
+            throw new Error(payload && typeof payload.erro === 'string'
+                ? payload.erro : 'Não foi possível carregar a distribuição.');
+        }
+        if (!payload || !Array.isArray(payload.resultado) || !Number.isInteger(payload.total_paginas)) {
+            throw new Error('A API retornou uma distribuição inválida.');
+        }
+        if (sequence !== distributionLoadSequence) return;
+
+        payload.resultado.forEach(item => {
+            const row = document.createElement('tr');
+            appendCell(row, item.valor, 'category-cell');
+            ['acidentes', 'mortes', 'feridos', 'feridos_leves', 'feridos_graves',
+                'pessoas', 'ilesos', 'ignorados', 'veiculos'].forEach(field => {
+                appendCell(row, item[field]);
+            });
+            tbody.appendChild(row);
+        });
+
+        const totalPages = payload.total_paginas;
+        status.textContent = `${formatNum(payload.total_categorias)} categorias · ${formatNum(payload.total_registros)} registros no recorte.`;
+        status.dataset.state = 'ready';
+        pageStatus.textContent = totalPages
+            ? `Página ${formatNum(payload.pagina)} de ${formatNum(totalPages)}`
+            : 'Nenhuma categoria disponível';
+        previous.disabled = payload.pagina <= 1;
+        next.disabled = payload.pagina >= totalPages;
+    } catch (error) {
+        if (sequence !== distributionLoadSequence) return;
+        console.error('Distribuição dos dados:', error);
+        status.textContent = error.message || 'Não foi possível carregar a distribuição.';
+        status.dataset.state = 'error';
+    }
+}
+
+async function carregarRegistros(resetPage = true) {
+    if (resetPage) recordsPage = 1;
+    const sequence = ++recordsLoadSequence;
+    const status = document.getElementById('records-status');
+    const tbody = document.getElementById('records-table-body');
+    const previous = document.getElementById('records-previous');
+    const next = document.getElementById('records-next');
+    const pageStatus = document.getElementById('records-page-status');
+    status.textContent = 'Consultando os registros...';
+    status.dataset.state = 'loading';
+    tbody.innerHTML = '';
+    previous.disabled = true;
+    next.disabled = true;
+    pageStatus.textContent = '';
+
+    try {
+        const url = new URL(getUrlComFiltros('/api/registros'), window.location.origin);
+        url.searchParams.set('pagina', String(recordsPage));
+        url.searchParams.set('por_pagina', '50');
+        const response = await fetch(url);
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) {
+            throw new Error(payload && typeof payload.erro === 'string'
+                ? payload.erro : 'Não foi possível carregar os registros.');
+        }
+        if (!payload || !Array.isArray(payload.registros) || !Number.isInteger(payload.total_paginas)) {
+            throw new Error('A API retornou registros em formato inválido.');
+        }
+        if (sequence !== recordsLoadSequence) return;
+
+        const visibleFields = [
+            'data_inversa', 'horario', 'uf', 'br', 'municipio',
+            'condicao_metereologica', 'causa_acidente', 'tipo_acidente',
+            'classificacao_acidente', 'mortos', 'feridos'
+        ];
+        payload.registros.forEach(record => {
+            const row = document.createElement('tr');
+            visibleFields.forEach(field => appendCell(row, record[field]));
+
+            const detailsCell = document.createElement('td');
+            const details = document.createElement('details');
+            const summary = document.createElement('summary');
+            summary.textContent = 'Todos os campos';
+            const fields = document.createElement('dl');
+            fields.className = 'record-fields';
+            Object.entries(record).forEach(([field, value]) => {
+                const label = document.createElement('dt');
+                label.textContent = RECORD_FIELD_LABELS[field] || field;
+                const content = document.createElement('dd');
+                content.textContent = formatRecordValue(value);
+                fields.append(label, content);
+            });
+            details.append(summary, fields);
+            detailsCell.appendChild(details);
+            row.appendChild(detailsCell);
+            tbody.appendChild(row);
+        });
+
+        const totalPages = payload.total_paginas;
+        status.textContent = `${formatNum(payload.registros.length)} registros nesta página · ${formatNum(payload.total_registros)} no recorte.`;
+        status.dataset.state = 'ready';
+        pageStatus.textContent = totalPages
+            ? `Página ${formatNum(payload.pagina)} de ${formatNum(totalPages)}`
+            : 'Nenhum registro disponível';
+        previous.disabled = payload.pagina <= 1;
+        next.disabled = payload.pagina >= totalPages;
+    } catch (error) {
+        if (sequence !== recordsLoadSequence) return;
+        console.error('Registros completos:', error);
+        status.textContent = error.message || 'Não foi possível carregar os registros.';
+        status.dataset.state = 'error';
+    }
+}
+
+async function carregarStatusAnalista() {
+    const form = document.getElementById('analyst-form');
+    const question = document.getElementById('analyst-question');
+    const submit = document.getElementById('analyst-submit');
+    const status = document.getElementById('analyst-status');
+    const charCount = document.getElementById('analyst-char-count');
+    if (!form || !question || !submit || !status || !charCount) return;
+
+    question.addEventListener('input', () => {
+        charCount.textContent = `${question.value.length}/500`;
+    });
+    form.addEventListener('submit', enviarPerguntaAnalista);
+
+    try {
+        const response = await fetch('/api/analista/status');
+        const payload = await response.json();
+        if (!response.ok || typeof payload.habilitado !== 'boolean') {
+            throw new Error('Resposta inválida ao verificar a disponibilidade.');
+        }
+        if (!payload.habilitado) {
+            status.textContent = 'Recurso experimental desativado no momento.';
+            status.dataset.state = 'disabled';
+            return;
+        }
+
+        analystEnabled = true;
+        question.disabled = false;
+        submit.disabled = false;
+        status.textContent = 'Disponível. As respostas usam somente consultas verificáveis do painel.';
+        status.dataset.state = 'ready';
+    } catch (error) {
+        console.error('Falha ao verificar o analista de dados:', error);
+        status.textContent = 'Não foi possível verificar a disponibilidade do analista.';
+        status.dataset.state = 'error';
+    }
+}
+
+async function enviarPerguntaAnalista(event) {
+    event.preventDefault();
+    const question = document.getElementById('analyst-question');
+    const submit = document.getElementById('analyst-submit');
+    const status = document.getElementById('analyst-status');
+    const answer = document.getElementById('analyst-answer');
+    const resultData = document.getElementById('analyst-result-data');
+    const responseContainer = document.getElementById('analyst-response');
+    if (!analystEnabled || !question || !submit || !status || !answer || !resultData || !responseContainer) return;
+
+    const pergunta = question.value.trim();
+    if (!pergunta) return;
+
+    submit.disabled = true;
+    question.disabled = true;
+    responseContainer.hidden = true;
+    status.textContent = 'Analisando a pergunta e consultando os dados...';
+    status.dataset.state = 'loading';
+
+    try {
+        const response = await fetch('/api/analista/perguntar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pergunta }),
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) {
+            throw new Error(
+                payload && typeof payload.erro === 'string'
+                    ? payload.erro
+                    : 'Não foi possível concluir a consulta.'
+            );
+        }
+        if (!payload || typeof payload.resposta !== 'string' || typeof payload.fonte !== 'string') {
+            throw new Error('A API retornou uma resposta inválida.');
+        }
+
+        answer.textContent = payload.resposta;
+        const evidence = Array.isArray(payload.consultas)
+            ? { consultas: payload.consultas, fonte: payload.fonte }
+            : { consulta: payload.consulta, resultado: payload.resultado, fonte: payload.fonte };
+        resultData.textContent = JSON.stringify(evidence, null, 2);
+        responseContainer.hidden = false;
+        status.textContent = 'Análise concluída. Confira as consultas, os dados e a fonte abaixo.';
+        status.dataset.state = 'ready';
+    } catch (error) {
+        console.error('Falha ao consultar o analista de dados:', error);
+        status.textContent = error.message || 'Não foi possível concluir a consulta.';
+        status.dataset.state = 'error';
+    } finally {
+        question.disabled = false;
+        submit.disabled = false;
+    }
+}
 
 // ─── CHART OPTIONS FACTORY ────────────────────────────────────────────────────
 function chartOptions(overrides = {}) {
@@ -371,9 +683,28 @@ async function carregarListaRodovias() {
 }
 
 async function carregarMapa() {
+    const sequence = ++mapLoadSequence;
+    const filters = {
+        ano: document.getElementById('filter-ano').value,
+        uf: document.getElementById('filter-uf').value,
+        br: document.getElementById('filter-br').value
+    };
+    const status = document.getElementById('map-status');
+    const roadFilterChanged = !renderedMapFilterState
+        || renderedMapFilterState.uf !== filters.uf
+        || renderedMapFilterState.br !== filters.br;
+    status.textContent = 'Atualizando o mapa com os filtros selecionados…';
+    if (accidentPointsLayer) accidentPointsLayer.clearLayers();
+    if (accidentHeatLayer) accidentHeatLayer.setLatLngs([]);
+    if (roadFilterChanged) {
+        if (roadLayer && map?.hasLayer(roadLayer)) map.removeLayer(roadLayer);
+        if (roadGlowLayer && map?.hasLayer(roadGlowLayer)) map.removeLayer(roadGlowLayer);
+        roadLayer = null;
+        roadGlowLayer = null;
+    }
+
     try {
-        const sequence = ++mapLoadSequence;
-        const selectedBr = document.getElementById('filter-br').value;
+        const selectedBr = filters.br;
         let registros;
 
         if (selectedBr) {
@@ -384,23 +715,26 @@ async function carregarMapa() {
                 carregarJsonEmCache(roadGeometries, 'states', '/data/roads/states.geojson')
             ]);
             if (sequence !== mapLoadSequence) return;
-            const [ano, uf] = [document.getElementById('filter-ano').value, document.getElementById('filter-uf').value];
-            registros = rows.filter(row => (!ano || String(row[11]) === ano) && (!uf || row[2] === uf))
+            if (!Array.isArray(rows)) throw new Error(`Os dados de acidentes da BR-${selectedBr} estão em formato inválido.`);
+            registros = rows.filter(row => (!filters.ano || String(row[11]) === filters.ano) && (!filters.uf || row[2] === filters.uf))
                 .map(row => ({ latitude: row[0], longitude: row[1], uf: row[2], municipio: row[3], data: row[4], horario: row[5], causa_acidente: row[6], classificacao_acidente: row[7], mortos: row[8], feridos: row[9], km: row[10], ano: row[11] }));
-            document.getElementById('map-status').textContent = `BR-${selectedBr}: ${formatNum(registros.length)} acidentes no recorte atual${registros.length > 2500 ? ' (até 2.500 pontos exibidos)' : ''}. O filtro BR afeta o mapa.`;
+            status.textContent = `BR-${selectedBr}: ${formatNum(registros.length)} acidentes no recorte atual${registros.length > 2500 ? ' (até 2.500 pontos exibidos)' : ''}. O filtro BR afeta o mapa.`;
             window.selectedRoadGeometry = { geometry, br: selectedBr };
             window.brazilBoundary = boundary;
             window.brazilStates = states;
         } else {
-            const [res, geometry, boundary, states] = await Promise.all([
-                fetch(getUrlComFiltros('/api/mapa')),
+            const [mapRows, geometry, boundary, states] = await Promise.all([
+                fetchJsonComTimeout(getUrlComFiltros('/api/mapa', filters)),
                 carregarJsonEmCache(roadGeometries, 'all', '/data/roads/all.geojson').catch(() => null),
                 carregarJsonEmCache(roadGeometries, 'brazil', '/data/roads/brazil.geojson').catch(() => null),
                 carregarJsonEmCache(roadGeometries, 'states', '/data/roads/states.geojson').catch(() => null)
             ]);
-            registros = await res.json();
+            registros = mapRows;
+            if (!Array.isArray(registros)) throw new Error('A resposta da API do mapa está em formato inválido.');
             if (sequence !== mapLoadSequence) return;
-            document.getElementById('map-status').textContent = 'Clique em uma BR no mapa ou escolha uma rodovia no seletor.';
+            status.textContent = filters.uf
+                ? `Mapa filtrado para ${filters.uf}${filters.ano ? ` · ${filters.ano}` : ''}. Clique em uma BR ou escolha uma rodovia no seletor.`
+                : `Mapa filtrado${filters.ano ? ` para ${filters.ano}` : ''}. Clique em uma BR ou escolha uma rodovia no seletor.`;
             window.selectedRoadGeometry = geometry ? { geometry, br: '' } : null;
             window.brazilBoundary = boundary;
             window.brazilStates = states;
@@ -458,7 +792,7 @@ async function carregarMapa() {
         if (window.brazilBoundary && window.brazilStates) mostrarMapaBrasil(window.brazilBoundary, window.brazilStates);
 
         if (window.selectedRoadGeometry) {
-            mostrarGeometriaRodovia(window.selectedRoadGeometry.geometry, selectedBr, document.getElementById('filter-uf').value);
+            mostrarGeometriaRodovia(window.selectedRoadGeometry.geometry, selectedBr, filters.uf);
         } else if (roadLayer) {
             map.removeLayer(roadLayer);
             roadLayer = null;
@@ -467,6 +801,8 @@ async function carregarMapa() {
         }
 
         if (sequence !== mapLoadSequence) return;
+        renderedMapFilterState = { uf: filters.uf, br: filters.br };
+        if (!selectedBr) ajustarEnquadramentoMapa(filters.uf);
         const fullCount = registros.length;
         if (fullCount > 2500) {
             // Stable sampling keeps the map responsive while retaining broad geographic coverage.
@@ -536,16 +872,56 @@ async function carregarMapa() {
         if (accidentHeatLayer) accidentHeatLayer.setLatLngs(heatPoints);
         setAccidentMode(accidentMode);
 
-    } catch(e) { console.error('Mapa:', e); }
+    } catch(e) {
+        if (sequence !== mapLoadSequence) return;
+        if (accidentPointsLayer) accidentPointsLayer.clearLayers();
+        if (accidentHeatLayer) accidentHeatLayer.setLatLngs([]);
+        status.textContent = 'Não foi possível atualizar o mapa. Tente alterar o filtro novamente.';
+        console.error('Mapa:', e);
+    }
+}
+
+function ajustarEnquadramentoMapa(uf) {
+    if (!map) return;
+    if (uf && stateLayer) {
+        const code = UF_IBGE_CODES[uf];
+        const bounds = L.latLngBounds();
+        stateLayer.eachLayer(layer => {
+            const feature = layer.feature || {};
+            const stateCode = String(feature.properties?.codarea ?? feature.id ?? '').padStart(2, '0');
+            if (stateCode === code) bounds.extend(layer.getBounds());
+        });
+        if (bounds.isValid()) {
+            map.fitBounds(bounds, { padding: [28, 28], maxZoom: 6 });
+            return;
+        }
+    }
+    if (countryLayer) map.fitBounds(countryLayer.getBounds(), { padding: [18, 18] });
 }
 
 async function carregarJsonEmCache(cache, br, url) {
     if (!cache.has(br)) {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`Falha ao carregar ${url}`);
-        cache.set(br, await response.json());
+        cache.set(br, fetchJsonComTimeout(url, 30000));
     }
-    return cache.get(br);
+    const pending = cache.get(br);
+    try {
+        return await pending;
+    } catch (error) {
+        if (cache.get(br) === pending) cache.delete(br);
+        throw error;
+    }
+}
+
+async function fetchJsonComTimeout(url, timeoutMs = 20000) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error(`Falha ao carregar ${url} (${response.status})`);
+        return await response.json();
+    } finally {
+        clearTimeout(timeout);
+    }
 }
 
 function calcularRaioPonto(hasDeaths) {
@@ -671,3 +1047,4 @@ function animateValue(id, start, end, duration) {
         obj.innerHTML = formatNum(current);
     }, 16);
 }
+

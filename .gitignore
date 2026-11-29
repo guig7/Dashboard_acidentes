@@ -37,3 +37,5 @@ instance/
 # Outros
 *.bak
 *.swp
+build/d1-seed/
+.wrangler/

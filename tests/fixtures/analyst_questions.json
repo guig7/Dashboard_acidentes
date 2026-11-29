@@ -1,0 +1,226 @@
+{
+  "version": 1,
+  "description": "Perguntas de referência para consultas determinísticas; não avalia interpretação por LLM.",
+  "cases": [
+    {
+      "id": "total-acidentes-2022",
+      "question": "Quantos acidentes foram registrados em 2022?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_resumo",
+        "parameters": {
+          "ano": 2022,
+          "metrica": "acidentes"
+        },
+        "result": {
+          "acidentes": 64606
+        }
+      }
+    },
+    {
+      "id": "estado-com-mais-acidentes-2020",
+      "question": "Qual o estado com mais acidentes em 2020?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "ano": 2020,
+          "dimensao": "uf",
+          "metrica": "acidentes",
+          "por_pagina": 1
+        },
+        "result": [
+          {
+            "valor": "MG",
+            "acidentes": 8376,
+            "mortes": 717,
+            "feridos": 10433,
+            "feridos_leves": 8016,
+            "feridos_graves": 2417,
+            "pessoas": 21547,
+            "ilesos": 7432,
+            "ignorados": 3649,
+            "veiculos": 16189
+          }
+        ]
+      }
+    },
+    {
+      "id": "mortes-ba-pe-2023",
+      "question": "Compare as mortes em BA e PE em 2023.",
+      "expected": {
+        "supported": true,
+        "operation": "comparar_estados",
+        "parameters": {
+          "ano": 2023,
+          "ufs": ["BA", "PE"],
+          "metrica": "mortes"
+        },
+        "result": [
+          {"uf": "BA", "valor": 564},
+          {"uf": "PE", "valor": 278}
+        ]
+      }
+    },
+    {
+      "id": "causas-no-parana",
+      "question": "Quais foram as principais causas registradas no Paraná?",
+      "expected": {
+        "supported": true,
+        "operation": "listar_causas",
+        "parameters": {
+          "uf": "PR",
+          "limite": 2
+        },
+        "result": [
+          {
+            "causa": "Falta de Atenção à Condução",
+            "acidentes": 12875,
+            "mortes": 505,
+            "feridos": 13183,
+            "taxa_severidade": 3.92
+          },
+          {
+            "causa": "Velocidade Incompatível",
+            "acidentes": 7630,
+            "mortes": 647,
+            "feridos": 7722,
+            "taxa_severidade": 8.48
+          }
+        ]
+      }
+    },
+    {
+      "id": "serie-acidentes-go",
+      "question": "Como evoluiu o número de acidentes em Goiás entre 2022 e 2024?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_serie",
+        "parameters": {
+          "uf": "GO",
+          "metrica": "acidentes",
+          "ano_inicio": 2022,
+          "ano_fim": 2024
+        },
+        "result": [
+          {"ano": 2022, "valor": 3112},
+          {"ano": 2023, "valor": 3136},
+          {"ano": 2024, "valor": 2775}
+        ]
+      }
+    },
+    {
+      "id": "feridos-sp-2023",
+      "question": "Quantos feridos foram registrados em São Paulo em 2023?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_resumo",
+        "parameters": {
+          "ano": 2023,
+          "uf": "SP",
+          "metrica": "feridos"
+        },
+        "result": {
+          "feridos": 5207
+        }
+      }
+    },
+    {
+      "id": "resumo-geral-2017",
+      "question": "Quantos acidentes, mortes e feridos houve em 2017?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_resumo",
+        "parameters": {
+          "ano": 2017
+        },
+        "result": {
+          "acidentes": 89567,
+          "mortes": 6248,
+          "feridos": 84319,
+          "feridos_leves": 65603,
+          "feridos_graves": 18716,
+          "pessoas": 217521,
+          "ilesos": 103307,
+          "ignorados": 30363,
+          "veiculos": 171250
+        }
+      }
+    },
+    {
+      "id": "condicoes-meteorologicas-frequentes",
+      "question": "Quais condições meteorológicas aparecem mais nos registros de acidentes?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "dimensao": "condicao_metereologica",
+          "metrica": "acidentes",
+          "por_pagina": 3
+        },
+        "result": [
+          {
+            "valor": "Céu Claro",
+            "acidentes": 324411,
+            "mortes": 27068,
+            "feridos": 357567,
+            "feridos_leves": 268837,
+            "feridos_graves": 88730,
+            "pessoas": 822677,
+            "ilesos": 340322,
+            "ignorados": 124906,
+            "veiculos": 646811
+          },
+          {
+            "valor": "Nublado",
+            "acidentes": 90950,
+            "mortes": 7000,
+            "feridos": 99309,
+            "feridos_leves": 76108,
+            "feridos_graves": 23201,
+            "pessoas": 226683,
+            "ilesos": 93250,
+            "ignorados": 33519,
+            "veiculos": 177782
+          },
+          {
+            "valor": "Chuva",
+            "acidentes": 62025,
+            "mortes": 4483,
+            "feridos": 70037,
+            "feridos_leves": 55690,
+            "feridos_graves": 14347,
+            "pessoas": 153840,
+            "ilesos": 64111,
+            "ignorados": 19495,
+            "veiculos": 108891
+          }
+        ]
+      }
+    },
+    {
+      "id": "previsao-para-amanha",
+      "question": "Qual é o risco de acidente amanhã?",
+      "expected": {
+        "supported": false,
+        "operation": "recusar_pergunta",
+        "parameters": {
+          "motivo": "previsao_futura"
+        },
+        "reason": "previsao_futura"
+      }
+    },
+    {
+      "id": "risco-sem-exposicao",
+      "question": "Qual estado tem o maior risco de acidente por veículo?",
+      "expected": {
+        "supported": false,
+        "operation": "recusar_pergunta",
+        "parameters": {
+          "motivo": "sem_denominador_de_exposicao"
+        },
+        "reason": "sem_denominador_de_exposicao"
+      }
+    }
+  ]
+}
