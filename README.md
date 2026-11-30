@@ -123,9 +123,9 @@ O fluxo de uma pergunta é:
 
 Os filtros globais do dashboard não são aplicados automaticamente à pergunta: o usuário deve incluir na pergunta o ano, a UF ou outro recorte desejado. Buscas detalhadas muito amplas são recusadas e solicitam um recorte menor. Perguntas fora do escopo, previsões futuras e cálculos de risco sem dados de exposição também devem ser recusados.
 
-O modelo configurado é `@cf/zai-org/glm-4.7-flash`, vinculado pelo binding `AI`. O recurso é controlado pela variável `ANALYST_AI_ENABLED` em `wrangler.jsonc`.
+O modelo configurado é `@cf/zai-org/glm-4.7-flash`, vinculado pelo binding `AI`. As chamadas passam pelo AI Gateway `default`, que permite observar requisições, latência, erros e consumo e configurar recursos como cache e limites. O Gateway não altera o planejamento ou a qualidade das respostas do modelo. O recurso é controlado pela variável `ANALYST_AI_ENABLED` em `wrangler.jsonc`.
 
-O Worker limita a frequência das perguntas e registra métricas operacionais sem incluir o texto enviado nem o IP. Esse controle não é um teto global de consumo. A aplicação não armazena conversas. Consulte o [guia operacional](docs/operations.md) para detalhes de observabilidade e limites da plataforma.
+O Worker limita a frequência das perguntas e registra métricas operacionais sem incluir o texto enviado nem o IP. Esse controle não é um teto global de consumo. A aplicação não armazena conversas. O AI Gateway fornece métricas próprias das chamadas roteadas por ele; confira as opções de retenção e coleta de conteúdo no painel antes de habilitar logs de payload. Consulte o [guia operacional](docs/operations.md) para detalhes de observabilidade e limites da plataforma.
 
 ### Consultas detalhadas com Cloudflare D1
 

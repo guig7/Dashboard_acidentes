@@ -316,7 +316,13 @@ def perguntar_analista():
         telemetry["ai_calls"] += 1
         try:
             js_options = to_js(options, dict_converter=Object.fromEntries)
-            return run_sync(ai_binding.run(MODEL_ID, js_options))
+            gateway_options = to_js(
+                {"gateway": {"id": "default"}},
+                dict_converter=Object.fromEntries,
+            )
+            return run_sync(
+                ai_binding.run(MODEL_ID, js_options, gateway_options)
+            )
         finally:
             telemetry["ai_duration_ms"] += round(
                 (time.perf_counter() - inference_started_at) * 1000

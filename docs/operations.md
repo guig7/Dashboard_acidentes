@@ -57,4 +57,4 @@ Depois da validação, altere o binding D1 do ambiente, publique o Worker e conf
 
 ## Logs operacionais
 
-Eventos `analyst_request` do Worker registram resultado, latência total, quantidade e latência das chamadas ao modelo e consultas D1. O código não grava a pergunta nem o endereço IP. Use o `CF-Ray` quando disponível para localizar uma invocação específica na observabilidade da Cloudflare. Esses eventos medem atividade da aplicação; para custo e uso faturável, consulte também o painel de Workers AI.
+Eventos `analyst_request` do Worker registram resultado, latência total, quantidade e latência das chamadas ao modelo e consultas D1. O código não grava a pergunta nem o endereço IP. Use o `CF-Ray` quando disponível para localizar uma invocação específica na observabilidade da Cloudflare. As chamadas ao modelo são roteadas pelo AI Gateway `default`; seu painel fornece métricas adicionais de requisições, latência, erros e consumo. Verifique as configurações de coleta e retenção antes de habilitar o armazenamento de payloads. Esses eventos medem atividade da aplicação; para custo e uso faturável, consulte também os painéis de AI Gateway e Workers AI.

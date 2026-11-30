@@ -36,9 +36,9 @@ Não afirmar causalidade, previsão de acidentes ou risco por rodovia/grupo sem 
 - O modelo planeja chamadas a ferramentas de domínio; o Worker valida argumentos e executa consultas contra JSONs preparados. Não executar SQL ou Python arbitrário gerado pelo modelo, nem dar acesso do modelo à base inteira.
 - Limites atuais descritos no README e no código: texto da pergunta, chamadas por plano, chamadas detalhadas, escopo de registros, comprimento da resposta e rate limit por IP.
 - Respostas devem distinguir registros observados de causalidade ou risco, trazer filtros/fontes e recusar perguntas não suportadas, como previsão futura ou risco sem denominador de exposição.
-- Workers Observability está configurado. AI Gateway, armazenamento próprio de conversas e orçamento global rígido de tokens/custo não estão implementados.
+- Workers Observability está configurado. As inferências passam pelo AI Gateway `default`, configurado na chamada `AI.run` em `src/worker.py`; armazenamento próprio de conversas e orçamento global rígido de tokens/custo não estão implementados.
 - `tests/fixtures/analyst_questions.json` é o conjunto versionado de referência. `tools/evaluate_analyst.py` mede ferramenta, filtros, resultado/recusa e latência contra o Worker real; não alegar qualidade antes de executar a avaliação.
-- Cada pergunta gera um evento `analyst_request` estruturado com latência, status, chamadas de IA e consultas D1, sem prompt nem IP. Workers Observability está configurado; AI Gateway, armazenamento de conversas e orçamento global rígido ainda não estão implementados.
+- Cada pergunta gera um evento `analyst_request` estruturado com latência, status, chamadas de IA e consultas D1, sem prompt nem IP. Workers Observability e AI Gateway `default` estão configurados; armazenamento de conversas e orçamento global rígido ainda não estão implementados.
 - RAG/Vectorize pode servir documentos de metodologia, não substituir consultas estruturadas para totais.
 
 ## Arquivos sincronizados e dados
