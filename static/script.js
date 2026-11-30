@@ -396,8 +396,13 @@ async function enviarPerguntaAnalista(event) {
             : { consulta: payload.consulta, resultado: payload.resultado, fonte: payload.fonte };
         resultData.textContent = JSON.stringify(evidence, null, 2);
         responseContainer.hidden = false;
-        status.textContent = 'Análise concluída. Confira as consultas, os dados e a fonte abaixo.';
-        status.dataset.state = 'ready';
+        if (payload.status === 'esclarecimento') {
+            status.textContent = 'Preciso de um critério para continuar a análise.';
+            status.dataset.state = 'clarification';
+        } else {
+            status.textContent = 'Análise concluída. Confira as consultas, os dados e a fonte abaixo.';
+            status.dataset.state = 'ready';
+        }
     } catch (error) {
         console.error('Falha ao consultar o analista de dados:', error);
         status.textContent = error.message || 'Não foi possível concluir a consulta.';

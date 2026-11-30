@@ -1,6 +1,8 @@
 """Workers AI query planning and grounded response synthesis."""
 
 import json
+import re
+import unicodedata
 from collections.abc import Callable, Mapping
 from typing import cast
 
@@ -375,8 +377,22 @@ def analyze_question(
     distribution_loader: DistributionLoader | None = None,
     record_analyzer: RecordAnalyzer | None = None,
 ) -> dict[str, object]:
-    options = build_inference_options(question)
-    tool_selections = _parse_tool_selections(infer(options))
+    fast_path = _resolve_common_question(question)
+    if fast_path and fast_path[0] == "esclarecimento":
+        return {
+            "status": "esclarecimento",
+            "resposta": fast_path[1],
+            "consulta": None,
+            "resultado": None,
+            "consultas": [],
+            "fonte": SOURCE,
+        }
+
+    if fast_path:
+        tool_selections = [fast_path]
+    else:
+        options = build_inference_options(question)
+        tool_selections = _parse_tool_selections(infer(options))
 
     if len(tool_selections) == 1 and tool_selections[0][0] == "recusar_pergunta":
         _, arguments = tool_selections[0]
@@ -423,8 +439,11 @@ def analyze_question(
         })
         consultations.append(consultation)
 
-    answer_response = infer(build_answer_options(question, consultations))
-    answer = _parse_answer_text(answer_response)
+    if fast_path and fast_path[0] == "consultar_distribuicao":
+        answer = _format_cause_death_ranking(consultations[0])
+    else:
+        answer_response = infer(build_answer_options(question, consultations))
+        answer = _parse_answer_text(answer_response)
 
     query_descriptions = [
         {"operacao": item["operacao"], "filtros": item["filtros"]}
@@ -439,6 +458,89 @@ def analyze_question(
         "consultas": consultations,
         "fonte": SOURCE,
     }
+
+
+def _resolve_common_question(
+    question: str,
+) -> tuple[str, Mapping[str, object]] | tuple[str, str] | None:
+    normalized = _normalize_question(question)
+    if re.search(r"\bimpactantes?\b", normalized):
+        return (
+            "esclarecimento",
+            "O que você quer dizer com ‘mais impactantes’: mais acidentes, mais mortes, "
+            "maior taxa de severidade ou maior variação ao longo dos anos?",
+        )
+
+    asks_for_causes = re.search(r"\bcausas?\b", normalized)
+    asks_about_deaths = re.search(r"\b(mort\w*|fatal\w*)\b", normalized)
+    asks_for_ranking = re.search(
+        r"\b(mais|maior\w*|principa\w*|ranking|top)\b", normalized
+    )
+    if not (asks_for_causes and asks_about_deaths and asks_for_ranking):
+        return None
+
+    # Preserve an explicit single year. Multi-year spans outside the full dataset
+    # and explicit UF filters continue through the planner.
+    years = re.findall(r"\b20(?:1[7-9]|2[0-4])\b", normalized)
+    full_period = bool(re.search(r"2017\s*(?:a|e|ate|[-–])\s*2024", normalized))
+    explicit_uf_code = re.search(
+        r"\b(?:AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)\b",
+        question,
+    )
+    if len(set(years)) > 1 and not full_period:
+        return None
+    explicit_uf_name = re.search(
+        r"\b(?:em|no|na)\s+(?:ac|al|ap|am|ba|ce|df|es|go|ma|mt|ms|mg|pa|pb|pr|pe|pi|rj|rn|rs|ro|rr|sc|sp|se|to|acre|alagoas|amapa|amazonas|bahia|ceara|distrito federal|espirito santo|goias|maranhao|mato grosso|mato grosso do sul|minas gerais|para|paraiba|parana|pernambuco|piaui|rio de janeiro|rio grande do norte|rio grande do sul|rondonia|roraima|santa catarina|sao paulo|sergipe|tocantins)\b",
+        normalized,
+    )
+    if explicit_uf_code or explicit_uf_name:
+        return None
+
+    arguments: dict[str, object] = {
+        "dimensao": "causa_acidente",
+        "metrica": "mortes",
+        "pagina": 1,
+        "por_pagina": 5,
+    }
+    if len(set(years)) == 1:
+        arguments["ano"] = int(years[0])
+    return (
+        "consultar_distribuicao",
+        arguments,
+    )
+
+
+def _normalize_question(question: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", question.casefold())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+def _format_cause_death_ranking(
+    consultation: Mapping[str, object],
+) -> str:
+    rows = consultation.get("resultado")
+    if not isinstance(rows, list) or not rows:
+        return _REFUSAL_REASONS["dados_insuficientes"]
+
+    formatted = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        label = row.get("valor")
+        deaths = row.get("mortes")
+        if isinstance(label, str) and isinstance(deaths, int) and not isinstance(deaths, bool):
+            formatted.append(f"{label}: {format(deaths, ',').replace(',', '.')}")
+    if not formatted:
+        return _REFUSAL_REASONS["dados_insuficientes"]
+
+    filters = consultation.get("filtros")
+    year = filters.get("ano") if isinstance(filters, Mapping) else None
+    period = f"em {year}" if isinstance(year, int) else "entre 2017 e 2024"
+    return (
+        f"As causas registradas associadas ao maior número de mortes {period} foram: "
+        f"{'; '.join(formatted)}. Esses totais somam as mortes nos acidentes de cada categoria "
+        "registrada e não demonstram, por si só, causalidade."
+    )
 
 
 def _parse_tool_selections(

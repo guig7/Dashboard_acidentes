@@ -286,6 +286,7 @@ def perguntar_analista():
             "http_status": {
                 "respondida": 200,
                 "recusada": 200,
+                "esclarecimento": 200,
                 "ai_error": 502,
                 "data_error": 503,
                 "unexpected_error": 500,

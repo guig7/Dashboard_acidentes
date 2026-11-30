@@ -115,10 +115,10 @@ O fluxo de uma pergunta é:
 
 1. O navegador verifica `GET /api/analista/status` e só habilita o formulário quando o recurso está disponível.
 2. A pergunta é enviada a `POST /api/analista/perguntar`. O Worker valida que há um texto e limita a pergunta a 500 caracteres.
-3. Workers AI seleciona uma ou mais ferramentas de domínio — resumo, comparação de UFs, causas, série, distribuição, análise de registros ou recusa.
+3. Perguntas comuns com interpretação inequívoca podem seguir uma rota determinística. Nas demais, Workers AI seleciona uma ou mais ferramentas de domínio — resumo, comparação de UFs, causas, série, distribuição, análise de registros ou recusa.
 4. O Worker valida os argumentos e calcula ou carrega os resultados dos JSONs preparados. O plano pode conter até cinco consultas, no máximo duas delas detalhadas.
 5. Para registros, `analisar_registros` combina filtros exatos em até dez campos, intervalos inclusivos de data ou km, agrupamento por campo ou amostra de linhas. É necessário informar ano ou UF e são devolvidos até dez grupos ou exemplos. Nesta implantação, o Worker executa consultas SQL fixas e parametrizadas no D1; em outros ambientes sem o binding `DB`, há um leitor JSON alternativo que limita cada busca a 40.000 registros. A API valida campos, tipos e limites antes de consultar qualquer origem. O modelo não escreve nem executa SQL.
-6. Um segundo passo de Workers AI redige uma explicação em português a partir somente dos resultados. A resposta não deve inventar números nem transformar associação em causalidade.
+6. Quando a pergunta usa o planejamento por IA, um segundo passo de Workers AI redige a explicação somente a partir dos resultados. Rotas determinísticas usam uma resposta formatada pelos próprios dados. Em ambos os casos, a resposta não deve inventar números nem transformar associação em causalidade. Perguntas com termos vagos como “mais impactantes” pedem um critério antes da análise.
 7. A API devolve a resposta, as consultas, os filtros, os resultados e a fonte em campos separados. A interface mostra o texto e permite abrir os detalhes da consulta e da fonte.
 
 Os filtros globais do dashboard não são aplicados automaticamente à pergunta: o usuário deve incluir na pergunta o ano, a UF ou outro recorte desejado. Buscas detalhadas muito amplas são recusadas e solicitam um recorte menor. Perguntas fora do escopo, previsões futuras e cálculos de risco sem dados de exposição também devem ser recusados.

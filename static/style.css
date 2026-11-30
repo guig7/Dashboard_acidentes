@@ -718,6 +718,7 @@ body::after {
 .analyst-status { margin-top: 12px; }
 .analyst-status[data-state="error"] { color: #ff8e8e; }
 .analyst-status[data-state="ready"] { color: #8fe6c0; }
+.analyst-status[data-state="clarification"] { color: #ffd27a; }
 .analyst-response { margin-top: 14px; padding: 14px; border: 1px solid var(--border-color); border-radius: 10px; background: rgba(255,255,255,0.02); }
 .analyst-response[hidden] { display: none; }
 .analyst-response > p { line-height: 1.6; }
