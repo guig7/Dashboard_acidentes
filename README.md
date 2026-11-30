@@ -15,6 +15,7 @@ Os resultados representam o que foi registrado na base. Por si só, não demonst
 - **Filtros globais de ano e UF:** atualizam indicadores, gráficos, distribuições, registros e ocorrências do mapa.
 - **Indicadores e gráficos:** totais de acidentes, mortes e feridos; séries anuais; distribuição por horário; causas registradas; e ranking estadual por taxa de severidade.
 - **Exploração de dimensões:** tabela paginada que agrupa a base por dimensões categóricas e ordena por acidentes, mortes, feridos, pessoas, veículos e outras métricas.
+- **Comparação de indicadores:** comparação direta de duas UFs em um período ou de dois anos para a mesma UF, com acidentes, mortes, feridos, diferenças absolutas e variação percentual.
 - **Registros completos:** tabela paginada dos registros, com os 30 campos da base disponíveis em cada linha.
 - **Mapa:** limites do Brasil e das UFs, traçados de rodovias, ocorrências geolocalizadas e modos de exibição por pontos, calor ou ocultação.
 - **Analista de dados:** perguntas em português sobre os dados, incluindo comparações, séries, distribuições e consultas detalhadas com filtros combinados.

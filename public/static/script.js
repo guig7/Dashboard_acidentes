@@ -35,6 +35,8 @@ let mapLoadSequence     = 0;
 let filterReloadTimer   = null;
 let renderedMapFilterState = null;
 let analystEnabled = false;
+let comparisonLoadSequence = 0;
+let comparisonReloadTimer = null;
 const ANALYST_SUGGESTION_GROUPS = [
     [
         'Quantos acidentes foram registrados em cada ano, de 2017 a 2024?',
@@ -130,6 +132,154 @@ function agendarAtualizacaoFiltros() {
     filterReloadTimer = setTimeout(carregarTudo, 180);
 }
 
+function iniciarComparador() {
+    const mode = document.getElementById('compare-mode');
+    const stateControls = document.getElementById('compare-state-controls');
+    const yearControls = document.getElementById('compare-year-controls');
+    if (!mode || !stateControls || !yearControls) return;
+
+    ['compare-uf-a', 'compare-uf-b', 'compare-year-uf'].forEach((id) => {
+        const select = document.getElementById(id);
+        const selectedValue = select.value;
+        const includeAll = id === 'compare-year-uf';
+        const options = [];
+        if (includeAll) options.push(new Option('Todos os Estados', ''));
+        Object.keys(UF_IBGE_CODES).sort().forEach((uf) => options.push(new Option(uf, uf)));
+        select.replaceChildren(...options);
+        select.value = selectedValue;
+    });
+
+    const refreshMode = () => {
+        const compareByState = mode.value === 'states';
+        stateControls.hidden = !compareByState;
+        yearControls.hidden = compareByState;
+        agendarAtualizacaoComparacao();
+    };
+    mode.addEventListener('change', refreshMode);
+    ['compare-uf-a', 'compare-uf-b', 'compare-period', 'compare-year-a', 'compare-year-b', 'compare-year-uf']
+        .forEach((id) => document.getElementById(id).addEventListener('change', agendarAtualizacaoComparacao));
+    carregarComparacao();
+}
+
+function agendarAtualizacaoComparacao() {
+    clearTimeout(comparisonReloadTimer);
+    comparisonReloadTimer = setTimeout(carregarComparacao, 120);
+}
+
+async function carregarComparacao() {
+    const mode = document.getElementById('compare-mode');
+    const status = document.getElementById('comparison-status');
+    const tableBody = document.getElementById('comparison-results');
+    const labelA = document.getElementById('comparison-label-a');
+    const labelB = document.getElementById('comparison-label-b');
+    if (!mode || !status || !tableBody || !labelA || !labelB) return;
+
+    const compareByState = mode.value === 'states';
+    const sequence = ++comparisonLoadSequence;
+    const paramsA = new URLSearchParams();
+    const paramsB = new URLSearchParams();
+    if (compareByState) {
+        const stateA = document.getElementById('compare-uf-a').value;
+        const stateB = document.getElementById('compare-uf-b').value;
+        const year = document.getElementById('compare-period').value;
+        if (stateA === stateB) {
+            status.textContent = 'Escolha duas UFs diferentes para comparar.';
+            status.dataset.state = 'error';
+            tableBody.replaceChildren(makeComparisonMessageRow('Selecione duas UFs diferentes.'));
+            return;
+        }
+        if (year) {
+            paramsA.set('ano', year);
+            paramsB.set('ano', year);
+        }
+        paramsA.set('uf', stateA);
+        paramsB.set('uf', stateB);
+        labelA.textContent = `${stateA} · ${year || 'Todos os anos'}`;
+        labelB.textContent = `${stateB} · ${year || 'Todos os anos'}`;
+    } else {
+        const yearA = document.getElementById('compare-year-a').value;
+        const yearB = document.getElementById('compare-year-b').value;
+        const state = document.getElementById('compare-year-uf').value;
+        if (yearA === yearB) {
+            status.textContent = 'Escolha dois anos diferentes para comparar.';
+            status.dataset.state = 'error';
+            tableBody.replaceChildren(makeComparisonMessageRow('Selecione dois anos diferentes.'));
+            return;
+        }
+        paramsA.set('ano', yearA);
+        paramsB.set('ano', yearB);
+        if (state) {
+            paramsA.set('uf', state);
+            paramsB.set('uf', state);
+        }
+        const scope = state || 'Brasil';
+        labelA.textContent = `${yearA} · ${scope}`;
+        labelB.textContent = `${yearB} · ${scope}`;
+    }
+
+    status.textContent = 'Atualizando os indicadores…';
+    status.dataset.state = 'loading';
+    tableBody.replaceChildren(makeComparisonMessageRow('Consultando os dados…'));
+
+    try {
+        const [responseA, responseB] = await Promise.all([
+            fetch(`/api/stats_gerais?${paramsA.toString()}`),
+            fetch(`/api/stats_gerais?${paramsB.toString()}`),
+        ]);
+        const [dataA, dataB] = await Promise.all([responseA.json(), responseB.json()]);
+        if (sequence !== comparisonLoadSequence) return;
+        if (!responseA.ok || !responseB.ok) {
+            throw new Error(dataA.erro || dataB.erro || 'Não foi possível carregar os indicadores.');
+        }
+
+        const metrics = [
+            { key: 'total_acidentes', label: 'Acidentes' },
+            { key: 'total_mortos', label: 'Mortes' },
+            { key: 'total_feridos', label: 'Feridos' },
+        ];
+        tableBody.replaceChildren(...metrics.map(({ key, label }) => {
+            const valueA = dataA[key];
+            const valueB = dataB[key];
+            const delta = valueB - valueA;
+            const row = document.createElement('tr');
+            [label, valueA.toLocaleString('pt-BR'), valueB.toLocaleString('pt-BR')]
+                .forEach((value) => {
+                    const cell = document.createElement('td');
+                    cell.textContent = value;
+                    row.append(cell);
+                });
+            const deltaCell = document.createElement('td');
+            deltaCell.className = 'comparison-delta';
+            const absolute = document.createElement('strong');
+            absolute.textContent = `${delta > 0 ? '+' : ''}${delta.toLocaleString('pt-BR')}`;
+            const relative = document.createElement('small');
+            relative.textContent = valueA > 0
+                ? `${delta > 0 ? '+' : ''}${((delta / valueA) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% vs A`
+                : 'variação percentual indisponível';
+            deltaCell.append(absolute, relative);
+            row.append(deltaCell);
+            return row;
+        }));
+        status.textContent = 'Comparação atualizada com os resumos preparados do painel.';
+        status.dataset.state = 'ready';
+    } catch (error) {
+        if (sequence !== comparisonLoadSequence) return;
+        console.error('Comparação de indicadores:', error);
+        status.textContent = error.message || 'Não foi possível carregar a comparação.';
+        status.dataset.state = 'error';
+        tableBody.replaceChildren(makeComparisonMessageRow('Não foi possível carregar estes dados.'));
+    }
+}
+
+function makeComparisonMessageRow(message) {
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.colSpan = 4;
+    cell.textContent = message;
+    row.append(cell);
+    return row;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     setTimeout(carregarTudo, 120);
     document.getElementById('filter-ano').addEventListener('change', agendarAtualizacaoFiltros);
@@ -165,6 +315,7 @@ document.addEventListener('DOMContentLoaded', () => {
         button.addEventListener('click', () => setAccidentMode(button.dataset.mapMode));
     });
     carregarListaRodovias();
+    iniciarComparador();
     carregarSugestoesAnalista();
     carregarStatusAnalista();
 });

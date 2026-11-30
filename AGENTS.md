@@ -26,6 +26,7 @@ Não afirmar causalidade, previsão de acidentes ou risco por rodovia/grupo sem 
 - O seletor de BR é independente e afeta apenas o traçado e os acidentes exibidos no mapa.
 - Mapa vetorial próprio com modos pontos, calor e ocultar.
 - Distribuições categóricas paginadas, registros completos paginados, preservando os 30 campos da fonte.
+- Comparador direto de acidentes, mortes e feridos entre duas UFs ou dois anos, sem chamada à IA.
 - API adicional para consultas determinísticas e perguntas em português via Workers AI.
 
 ## Analista IA já implementado

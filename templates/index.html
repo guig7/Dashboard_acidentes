@@ -145,6 +145,102 @@
 
             <div class="charts-grid">
 
+                <section class="chart-container full-width comparison-container" aria-labelledby="comparison-title">
+                    <h3 class="chart-title" id="comparison-title">Comparar indicadores</h3>
+                    <p class="comparison-description">
+                        Compare duas UFs em um período ou dois anos para uma mesma UF. Os filtros gerais do painel não alteram esta comparação.
+                    </p>
+                    <div class="comparison-controls">
+                        <label class="comparison-control">
+                            <span>Comparar</span>
+                            <select id="compare-mode" class="custom-select">
+                                <option value="states">Duas UFs</option>
+                                <option value="years">Dois anos</option>
+                            </select>
+                        </label>
+                        <div class="comparison-control-set" id="compare-state-controls">
+                            <label class="comparison-control">
+                                <span>UF A</span>
+                                <select id="compare-uf-a" class="custom-select">
+                                    <option value="MG" selected>MG</option>
+                                </select>
+                            </label>
+                            <label class="comparison-control">
+                                <span>UF B</span>
+                                <select id="compare-uf-b" class="custom-select">
+                                    <option value="SP" selected>SP</option>
+                                </select>
+                            </label>
+                            <label class="comparison-control">
+                                <span>Período</span>
+                                <select id="compare-period" class="custom-select">
+                                    <option value="">Todos os anos</option>
+                                    <option value="2024">2024</option>
+                                    <option value="2023">2023</option>
+                                    <option value="2022">2022</option>
+                                    <option value="2021">2021</option>
+                                    <option value="2020">2020</option>
+                                    <option value="2019">2019</option>
+                                    <option value="2018">2018</option>
+                                    <option value="2017">2017</option>
+                                </select>
+                            </label>
+                        </div>
+                        <div class="comparison-control-set" id="compare-year-controls" hidden>
+                            <label class="comparison-control">
+                                <span>Ano A</span>
+                                <select id="compare-year-a" class="custom-select">
+                                    <option value="2017" selected>2017</option>
+                                    <option value="2018">2018</option>
+                                    <option value="2019">2019</option>
+                                    <option value="2020">2020</option>
+                                    <option value="2021">2021</option>
+                                    <option value="2022">2022</option>
+                                    <option value="2023">2023</option>
+                                    <option value="2024">2024</option>
+                                </select>
+                            </label>
+                            <label class="comparison-control">
+                                <span>Ano B</span>
+                                <select id="compare-year-b" class="custom-select">
+                                    <option value="2017">2017</option>
+                                    <option value="2018">2018</option>
+                                    <option value="2019">2019</option>
+                                    <option value="2020">2020</option>
+                                    <option value="2021">2021</option>
+                                    <option value="2022">2022</option>
+                                    <option value="2023">2023</option>
+                                    <option value="2024" selected>2024</option>
+                                </select>
+                            </label>
+                            <label class="comparison-control">
+                                <span>UF</span>
+                                <select id="compare-year-uf" class="custom-select">
+                                    <option value="">Todos os Estados</option>
+                                    <option value="MG">MG</option>
+                                </select>
+                            </label>
+                        </div>
+                    </div>
+                    <p id="comparison-status" class="comparison-status" role="status" aria-live="polite">Carregando comparação...</p>
+                    <div class="comparison-table-wrapper">
+                        <table class="comparison-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Indicador</th>
+                                    <th scope="col" id="comparison-label-a">MG · Todos os anos</th>
+                                    <th scope="col" id="comparison-label-b">SP · Todos os anos</th>
+                                    <th scope="col">Diferença (B − A)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="comparison-results">
+                                <tr><td colspan="4">Carregando dados…</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="comparison-note">Diferenças são contagens observadas na base e não medem risco; o volume de tráfego não está incluído.</p>
+                </section>
+
                 <!-- Evolução Anual de Acidentes -->
                 <div class="chart-container large">
                     <h3 class="chart-title">Evolução Anual de Acidentes</h3>

@@ -754,6 +754,37 @@ body::after {
 .analyst-response summary { cursor: pointer; }
 .analyst-response pre { margin-top: 10px; overflow-x: auto; color: var(--text-main); font: 0.68rem/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.comparison-description,
+.comparison-note,
+.comparison-status {
+    color: var(--text-muted);
+    font-size: 0.76rem;
+    line-height: 1.6;
+}
+.comparison-description { margin: -4px 0 16px; }
+.comparison-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.comparison-control-set { display: flex; flex: 1 1 560px; flex-wrap: wrap; gap: 12px; }
+.comparison-control-set[hidden] { display: none; }
+.comparison-control { display: flex; min-width: 130px; flex: 1 1 150px; flex-direction: column; gap: 6px; }
+.comparison-control > span { color: var(--text-muted); font-size: 0.68rem; font-weight: 600; }
+.comparison-control .custom-select { width: 100%; min-width: 0; }
+.comparison-status { min-height: 1.2em; margin: 12px 0 8px; }
+.comparison-status[data-state="error"] { color: #ff8e8e; }
+.comparison-status[data-state="ready"] { color: #8fe6c0; }
+.comparison-table-wrapper { overflow-x: auto; border: 1px solid var(--border-color); border-radius: 9px; }
+.comparison-table { width: 100%; min-width: 560px; border-collapse: collapse; text-align: left; }
+.comparison-table th,
+.comparison-table td { padding: 11px 13px; border-bottom: 1px solid var(--border-color); font-size: 0.75rem; }
+.comparison-table th { color: var(--text-muted); font-size: 0.67rem; font-weight: 600; }
+.comparison-table td { color: var(--text-main); }
+.comparison-table tbody tr:last-child td { border-bottom: none; }
+.comparison-table tbody td:first-child { color: var(--text-muted); font-weight: 600; }
+.comparison-table tbody td[colspan] { color: var(--text-muted); text-align: center; }
+.comparison-delta { display: flex; flex-direction: column; gap: 2px; }
+.comparison-delta strong { color: var(--accent); font: 700 0.8rem var(--font-mono); }
+.comparison-delta small { color: var(--text-muted); font-size: 0.63rem; }
+.comparison-note { margin: 10px 0 0; font-size: 0.66rem; }
+
 .explorer-description,
 .explorer-status {
     color: var(--text-muted);
