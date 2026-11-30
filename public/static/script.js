@@ -19,6 +19,7 @@ let chartHeatmap       = null;
 let chartRanking       = null;
 let chartCausas        = null;
 let map                = null;
+let mobileMapDraggingEnabled = false;
 let accidentPointsLayer = null;
 let accidentPointsRenderer = null;
 let accidentHeatLayer = null;
@@ -133,12 +134,38 @@ document.addEventListener('DOMContentLoaded', () => {
         carregarRegistros(false);
     });
     document.getElementById('filter-br').addEventListener('change', carregarMapa);
+    document.getElementById('map-drag-toggle').addEventListener('click', () => {
+        mobileMapDraggingEnabled = !mobileMapDraggingEnabled;
+        sincronizarArrastoMapa();
+    });
     document.querySelectorAll('[data-map-mode]').forEach(button => {
         button.addEventListener('click', () => setAccidentMode(button.dataset.mapMode));
     });
     carregarListaRodovias();
     carregarStatusAnalista();
 });
+
+function sincronizarArrastoMapa() {
+    const isTouchMobile = window.matchMedia('(max-width: 900px)').matches
+        && (navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches);
+    const toggle = document.getElementById('map-drag-toggle');
+    const hint = document.querySelector('.map-touch-hint');
+
+    if (map) {
+        if (isTouchMobile && !mobileMapDraggingEnabled) map.dragging.disable();
+        else map.dragging.enable();
+    }
+
+    if (toggle) {
+        toggle.setAttribute('aria-pressed', String(isTouchMobile && mobileMapDraggingEnabled));
+        toggle.textContent = mobileMapDraggingEnabled ? 'Desativar arrasto' : 'Mover mapa';
+    }
+    if (hint && isTouchMobile) {
+        hint.textContent = mobileMapDraggingEnabled
+            ? 'Arrasto ativo. Desative-o para rolar a página sobre o mapa.'
+            : 'Deslize para rolar a página; use “Mover mapa” para deslocar o mapa.';
+    }
+}
 
 // ─── FORMATTERS ───────────────────────────────────────────────────────────────
 const formatNum = (n) => new Intl.NumberFormat('pt-BR').format(n);
@@ -750,6 +777,7 @@ async function carregarMapa() {
                 maxBoundsViscosity: 0.95,
                 minZoom: 3
             });
+            sincronizarArrastoMapa();
 
             [
                 ['countryPane', 400], ['statePane', 410], ['roadGlowPane', 420],
@@ -783,7 +811,11 @@ async function carregarMapa() {
             setAccidentMode(accidentMode);
             map.fitBounds(brazilBounds, { padding: [18, 18] });
             map.on('zoomend', atualizarRaioPontos);
-            window.addEventListener('resize', () => map && map.invalidateSize());
+            window.addEventListener('resize', () => {
+                if (!map) return;
+                map.invalidateSize();
+                sincronizarArrastoMapa();
+            });
         } else {
             accidentPointsLayer.clearLayers();
             if (accidentHeatLayer) accidentHeatLayer.setLatLngs([]);
