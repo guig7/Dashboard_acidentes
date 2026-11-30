@@ -35,6 +35,29 @@ let mapLoadSequence     = 0;
 let filterReloadTimer   = null;
 let renderedMapFilterState = null;
 let analystEnabled = false;
+const ANALYST_SUGGESTION_GROUPS = [
+    [
+        'Quantos acidentes foram registrados em cada ano, de 2017 a 2024?',
+        'Quais foram as cinco causas registradas mais frequentes no Brasil entre 2017 e 2024?',
+        'Qual estado registrou mais acidentes em 2023?',
+        'Em MG, quantos acidentes ocorreram na BR-116 em 2023?',
+        'Quais condições meteorológicas aparecem com mais frequência nos acidentes de 2024?',
+    ],
+    [
+        'Quantas mortes foram registradas em cada ano no Rio Grande do Sul, de 2017 a 2024?',
+        'Quais são os cinco municípios de MG com mais acidentes em 2023?',
+        'Compare o total de acidentes e mortes em MG e SP em 2022.',
+        'Qual fase do dia teve mais acidentes registrados em 2024?',
+        'Quais foram os três tipos de acidente mais registrados no Brasil em 2022?',
+    ],
+    [
+        'Quais são os cinco estados com mais mortes registradas em 2023?',
+        'Em 2021, quais causas registradas tiveram mais acidentes no Paraná?',
+        'Qual BR teve mais acidentes registrados em Minas Gerais em 2023?',
+        'Como mudou o número de acidentes em MG entre 2017 e 2024?',
+        'Quais condições meteorológicas tiveram mais acidentes registrados em 2022?',
+    ],
+];
 let distributionPage = 1;
 let distributionLoadSequence = 0;
 let recordsPage = 1;
@@ -142,6 +165,7 @@ document.addEventListener('DOMContentLoaded', () => {
         button.addEventListener('click', () => setAccidentMode(button.dataset.mapMode));
     });
     carregarListaRodovias();
+    carregarSugestoesAnalista();
     carregarStatusAnalista();
 });
 
@@ -344,6 +368,7 @@ async function carregarStatusAnalista() {
         analystEnabled = true;
         question.disabled = false;
         submit.disabled = false;
+        definirSugestoesAnalistaHabilitadas(true);
         status.textContent = 'Disponível. As respostas usam somente consultas verificáveis do painel.';
         status.dataset.state = 'ready';
     } catch (error) {
@@ -351,6 +376,46 @@ async function carregarStatusAnalista() {
         status.textContent = 'Não foi possível verificar a disponibilidade do analista.';
         status.dataset.state = 'error';
     }
+}
+
+function carregarSugestoesAnalista() {
+    const container = document.getElementById('analyst-suggestions-list');
+    const question = document.getElementById('analyst-question');
+    const form = document.getElementById('analyst-form');
+    if (!container || !question || !form) return;
+
+    const storageKey = 'prf-analyst-suggestion-group';
+    let groupIndex;
+    try {
+        const previousIndex = Number(sessionStorage.getItem(storageKey) || 0);
+        groupIndex = Number.isInteger(previousIndex)
+            ? ((previousIndex % ANALYST_SUGGESTION_GROUPS.length) + ANALYST_SUGGESTION_GROUPS.length)
+                % ANALYST_SUGGESTION_GROUPS.length
+            : 0;
+        sessionStorage.setItem(storageKey, String((groupIndex + 1) % ANALYST_SUGGESTION_GROUPS.length));
+    } catch {
+        groupIndex = Math.floor(Math.random() * ANALYST_SUGGESTION_GROUPS.length);
+    }
+
+    container.replaceChildren(...ANALYST_SUGGESTION_GROUPS[groupIndex].map((prompt) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'analyst-suggestion';
+        button.textContent = prompt;
+        button.disabled = !analystEnabled;
+        button.addEventListener('click', () => {
+            if (!analystEnabled) return;
+            question.value = prompt;
+            question.dispatchEvent(new Event('input', { bubbles: true }));
+            form.requestSubmit();
+        });
+        return button;
+    }));
+}
+
+function definirSugestoesAnalistaHabilitadas(enabled) {
+    document.querySelectorAll('#analyst-suggestions-list .analyst-suggestion')
+        .forEach((button) => { button.disabled = !enabled; });
 }
 
 async function enviarPerguntaAnalista(event) {
@@ -368,6 +433,7 @@ async function enviarPerguntaAnalista(event) {
 
     submit.disabled = true;
     question.disabled = true;
+    definirSugestoesAnalistaHabilitadas(false);
     responseContainer.hidden = true;
     status.textContent = 'Analisando a pergunta e consultando os dados...';
     status.dataset.state = 'loading';
@@ -410,6 +476,7 @@ async function enviarPerguntaAnalista(event) {
     } finally {
         question.disabled = false;
         submit.disabled = false;
+        definirSugestoesAnalistaHabilitadas(analystEnabled);
     }
 }
 
