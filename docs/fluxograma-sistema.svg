@@ -178,8 +178,8 @@
     <text x="1128" y="950" class="small">A interface exibe a resposta e suas evidências.</text>
   </g>
 
-  <path d="M1306 980 V716 H1160 V684" fill="none" stroke="#b9a2ff" stroke-width="2.5" stroke-dasharray="7 7" marker-end="url(#arrowPurple)"/>
-  <text x="1260" y="710" text-anchor="middle" class="ai-label">texto sintetizado retorna ao Worker</text>
+  <path d="M1508 890 H1552 V700 H1160 V684" fill="none" stroke="#b9a2ff" stroke-width="2.5" stroke-dasharray="7 7" marker-end="url(#arrowPurple)"/>
+  <text x="1540" y="691" text-anchor="end" class="ai-label">retorno da IA ao Worker</text>
 
   <rect x="72" y="1024" width="1456" height="58" rx="14" fill="#101b29" stroke="#344457"/>
   <text x="96" y="1049" class="small">
