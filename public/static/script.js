@@ -349,6 +349,21 @@ function formatRecordValue(value) {
     return value === null || value === undefined || value === '' ? '—' : String(value);
 }
 
+function formatRecordDate(value) {
+    const raw = formatRecordValue(value).trim();
+    const shortDate = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);
+    if (!shortDate) return raw;
+
+    const month = Number(shortDate[1]);
+    const day = Number(shortDate[2]);
+    const year = Number(shortDate[3]);
+    if (month < 1 || month > 12 || year < 17 || year > 24) return raw;
+    const daysInMonth = new Date(Date.UTC(2000 + year, month, 0)).getUTCDate();
+    if (day < 1 || day > daysInMonth) return raw;
+
+    return `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/20${String(year).padStart(2, '0')}`;
+}
+
 function appendCell(row, value, className = '') {
     const cell = document.createElement('td');
     cell.textContent = formatRecordValue(value);
@@ -454,7 +469,10 @@ async function carregarRegistros(resetPage = true) {
         ];
         payload.registros.forEach(record => {
             const row = document.createElement('tr');
-            visibleFields.forEach(field => appendCell(row, record[field]));
+            visibleFields.forEach(field => appendCell(
+                row,
+                field === 'data_inversa' ? formatRecordDate(record[field]) : record[field]
+            ));
 
             const detailsCell = document.createElement('td');
             const details = document.createElement('details');
@@ -466,7 +484,9 @@ async function carregarRegistros(resetPage = true) {
                 const label = document.createElement('dt');
                 label.textContent = RECORD_FIELD_LABELS[field] || field;
                 const content = document.createElement('dd');
-                content.textContent = formatRecordValue(value);
+                content.textContent = field === 'data_inversa'
+                    ? formatRecordDate(value)
+                    : formatRecordValue(value);
                 fields.append(label, content);
             });
             details.append(summary, fields);
