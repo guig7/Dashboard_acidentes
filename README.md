@@ -151,7 +151,13 @@ A preparação contém 547.347 registros. A validação local dos arquivos SQL p
 
 ## Fontes, testes e estrutura do repositório
 
-Os testes cobrem o pré-processamento, a validação e execução de consultas, a paginação de registros, os limites da análise detalhada, os filtros macro da API, perguntas de referência e a sincronização dos assets fonte/publicados. O GitHub Actions executa a suíte em cada push para `main` ou branches `codex/**` e em pull requests para `main`. O avaliador opcional `tools/evaluate_analyst.py` compara respostas reais do Worker com casos de referência e separa seleção da ferramenta, filtros, resultado estruturado, presença da resposta, fonte e recusas corretas; também informa latência. Ele chama o endpoint de IA e respeita o limite por IP com uma pausa entre perguntas. Consulte o [guia de operação e avaliação](docs/operations.md) para atualizar dados do D1, executar as avaliações e interpretar os logs.
+Os testes cobrem o pré-processamento, a validação e execução de consultas, a paginação de registros, os limites da análise detalhada, os filtros macro da API, perguntas de referência e a sincronização dos assets fonte/publicados. O GitHub Actions executa essa suíte em cada push para `main` ou branches `codex/**` e em pull requests para `main`.
+
+### Avaliação do analista
+
+O conjunto versionado em `tests/fixtures/analyst_questions.json` tem **18 casos de referência**: 14 perguntas respondíveis e quatro situações que o analista deve recusar. Os exemplos cobrem diferentes formas de perguntar sobre clima, causas, mortes, comparações entre UFs, recortes por ano e estado, além de variações sem acentos, um erro simples de digitação, previsões futuras e cálculos de risco sem dados de exposição ao tráfego. Cada caso registra a operação esperada, os filtros e os dados de referência.
+
+O avaliador opcional `tools/evaluate_analyst.py` envia essas perguntas ao Worker publicado e apresenta métricas separadas de seleção de ferramenta, acerto dos filtros, resultado estruturado, presença de resposta, fonte e recusas corretas, além da latência média. Essa avaliação é distinta da suíte automática: ela chama o endpoint real de Workers AI, pode consumir uso do serviço e respeita o limite por IP com uma pausa entre chamadas. O GitHub Actions valida o código e as consultas de referência sem executar automaticamente as perguntas no modelo publicado. Consulte o [guia de operação e avaliação](docs/operations.md) para atualizar dados do D1, executar o avaliador e interpretar os logs.
 
 Principais diretórios e arquivos:
 
