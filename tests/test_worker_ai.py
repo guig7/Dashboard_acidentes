@@ -175,7 +175,7 @@ class WorkerAITests(unittest.TestCase):
         event_line = next(
             line for line in captured_logs.output if '"event": "analyst_request"' in line
         )
-        event = json.loads(event_line.split("INFO in worker:", 1)[-1].strip())
+        event = json.loads(event_line[event_line.index("{"):])
         self.assertEqual(event["outcome"], "respondida")
         self.assertEqual(event["ai_calls"], 2)
         self.assertEqual(event["d1_queries"], 0)
