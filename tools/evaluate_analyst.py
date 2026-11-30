@@ -9,7 +9,10 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
 FIXTURE_PATH = ROOT / "tests" / "fixtures" / "analyst_questions.json"
+from analyst_queries import SOURCE
+
 FILTER_DEFAULTS = {
     "consultar_resumo": {"ano": None, "uf": None},
     "comparar_estados": {"ano": None},
@@ -49,7 +52,7 @@ def _request(base_url, question, timeout):
         return None, {"erro": str(error)}
 
 
-def _matches(payload, expected):
+def _score_case(payload, expected):
     if expected["supported"]:
         query = payload.get("consulta")
         if isinstance(query, dict):
@@ -81,25 +84,62 @@ def _matches(payload, expected):
             **FILTER_DEFAULTS.get(expected["operation"], {}),
             **expected.get("parameters", {}),
         }
-        parameters_match = all(
-            actual_parameters.get(key) == value
+        expected_filter_parameters = {
+            key: value
             for key, value in expected_parameters.items()
             if not (actual_operation == "consultar_resumo" and key == "metrica")
+        }
+        parameters_match = all(
+            actual_parameters.get(key) == value
+            for key, value in expected_filter_parameters.items()
         )
-        return (
+        correct_tool = operations == [expected["operation"]]
+        correct_result = payload.get("resultado") == expected["result"]
+        answer_present = bool(payload.get("resposta"))
+        source_correct = payload.get("fonte") == SOURCE
+        passed = (
             payload.get("status") == "respondida"
-            and operations == [expected["operation"]]
+            and correct_tool
             and parameters_match
-            and payload.get("resultado") == expected["result"]
-            and bool(payload.get("resposta"))
-            and bool(payload.get("fonte"))
+            and correct_result
+            and answer_present
+            and source_correct
         )
-    return (
+        return {
+            "passed": passed,
+            "correct_tool": correct_tool,
+            "correct_filters": parameters_match,
+            "correct_result": correct_result,
+            "answer_present": answer_present,
+            "source_correct": source_correct,
+            "correct_refusal": None,
+            "actual_operations": operations,
+            "actual_filters": actual_parameters,
+            "expected_filters": expected_filter_parameters,
+        }
+
+    correct_refusal = (
         payload.get("status") == "recusada"
         and payload.get("motivo") == expected["reason"]
         and payload.get("resultado") is None
         and payload.get("consulta") is None
     )
+    return {
+        "passed": correct_refusal and payload.get("fonte") == SOURCE,
+        "correct_tool": None,
+        "correct_filters": None,
+        "correct_result": None,
+        "answer_present": bool(payload.get("resposta")),
+        "source_correct": payload.get("fonte") == SOURCE,
+        "correct_refusal": correct_refusal,
+        "actual_operations": [],
+        "actual_filters": None,
+        "expected_filters": None,
+    }
+
+
+def _matches(payload, expected):
+    return _score_case(payload, expected)["passed"]
 
 
 def evaluate(base_url, delay_seconds=13, timeout=45, cases=None):
@@ -114,14 +154,8 @@ def evaluate(base_url, delay_seconds=13, timeout=45, cases=None):
             payload = {}
         duration_ms = round((time.perf_counter() - started_at) * 1000)
         expected = case["expected"]
-        query = payload.get("consulta")
-        if isinstance(query, dict):
-            actual_operations = [query.get("operacao")]
-        elif isinstance(query, list):
-            actual_operations = [item.get("operacao") for item in query if isinstance(item, dict)]
-        else:
-            actual_operations = []
-        matched = status == 200 and _matches(payload, expected)
+        score = _score_case(payload, expected)
+        matched = status == 200 and score["passed"]
         results.append({
             "id": case["id"],
             "http_status": status,
@@ -129,15 +163,28 @@ def evaluate(base_url, delay_seconds=13, timeout=45, cases=None):
             "latency_ms": duration_ms,
             "expected_supported": expected["supported"],
             "actual_status": payload.get("status"),
-            "actual_operations": actual_operations,
+            "actual_operations": score["actual_operations"],
+            "actual_filters": score["actual_filters"],
+            "expected_filters": score["expected_filters"],
             "actual_refusal": payload.get("motivo"),
             "error": payload.get("erro"),
+            "metrics": {key: score[key] for key in (
+                "correct_tool", "correct_filters", "correct_result",
+                "answer_present", "source_correct", "correct_refusal",
+            )},
         })
         if index + 1 < len(selected_cases) and delay_seconds > 0:
             time.sleep(delay_seconds)
 
     passed = sum(item["passed"] for item in results)
     latency_values = [item["latency_ms"] for item in results]
+    def accuracy(metric, eligible):
+        values = [item["metrics"][metric] for item in eligible]
+        values = [value for value in values if value is not None]
+        return round(sum(values) / len(values), 4) if values else None
+
+    supported_results = [item for item in results if item["expected_supported"]]
+    refusal_results = [item for item in results if not item["expected_supported"]]
     return {
         "passed": passed,
         "total": len(results),
@@ -146,6 +193,12 @@ def evaluate(base_url, delay_seconds=13, timeout=45, cases=None):
             round(sum(latency_values) / len(latency_values))
             if latency_values else None
         ),
+        "tool_selection_accuracy": accuracy("correct_tool", supported_results),
+        "filter_accuracy": accuracy("correct_filters", supported_results),
+        "structured_result_accuracy": accuracy("correct_result", supported_results),
+        "answer_presence_rate": accuracy("answer_present", results),
+        "source_accuracy": accuracy("source_correct", results),
+        "refusal_accuracy": accuracy("correct_refusal", refusal_results),
         "cases": results,
     }
 

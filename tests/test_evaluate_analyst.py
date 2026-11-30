@@ -19,7 +19,7 @@ class EvaluateAnalystTests(unittest.TestCase):
         response = {
             "status": "respondida",
             "resposta": "Foram registrados 20 acidentes.",
-            "fonte": "Dados PRF pré-processados",
+            "fonte": "Dados PRF pré-processados do painel (2017–2024).",
             "resultado": {"acidentes": 20},
             "consulta": {
                 "operacao": "consultar_resumo",
@@ -41,11 +41,17 @@ class EvaluateAnalystTests(unittest.TestCase):
             "status": "recusada",
             "motivo": "previsao_futura",
             "resultado": None,
+            "resposta": "A base é histórica.",
+            "consulta": None,
+            "fonte": "Dados PRF pré-processados do painel (2017–2024).",
         }, expected))
         self.assertFalse(_matches({
             "status": "recusada",
             "motivo": "fora_do_escopo",
             "resultado": None,
+            "resposta": "Não suportado.",
+            "consulta": None,
+            "fonte": "Dados PRF pré-processados do painel (2017–2024).",
         }, expected))
 
     def test_evaluation_reports_accuracy_and_tool_choice(self):
@@ -61,7 +67,7 @@ class EvaluateAnalystTests(unittest.TestCase):
         payload = {
             "status": "respondida",
             "resposta": "20 acidentes.",
-            "fonte": "Dados PRF pré-processados",
+            "fonte": "Dados PRF pré-processados do painel (2017–2024).",
             "resultado": {"acidentes": 20},
             "consulta": {
                 "operacao": "consultar_resumo",
@@ -76,7 +82,12 @@ class EvaluateAnalystTests(unittest.TestCase):
 
         self.assertEqual(report["accuracy"], 1.0)
         self.assertEqual(report["mean_latency_ms"], 12)
+        self.assertEqual(report["tool_selection_accuracy"], 1.0)
+        self.assertEqual(report["filter_accuracy"], 1.0)
+        self.assertEqual(report["structured_result_accuracy"], 1.0)
+        self.assertEqual(report["source_accuracy"], 1.0)
         self.assertEqual(report["cases"][0]["actual_operations"], ["consultar_resumo"])
+        self.assertEqual(report["cases"][0]["expected_filters"], {"ano": None, "uf": None})
 
 
 if __name__ == "__main__":

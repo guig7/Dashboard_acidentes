@@ -151,7 +151,7 @@ A preparação contém 547.347 registros. A validação local dos arquivos SQL p
 
 ## Fontes, testes e estrutura do repositório
 
-Os testes cobrem o pré-processamento, a validação e execução de consultas, a paginação de registros, os limites da análise detalhada, os filtros macro da API, perguntas de referência e a sincronização dos assets fonte/publicados. O GitHub Actions executa a suíte em cada push para `main` ou branches `codex/**` e em pull requests para `main`. O avaliador opcional `tools/evaluate_analyst.py` compara respostas reais do Worker com casos de referência e informa acerto, ferramenta escolhida e latência; ele chama o endpoint de IA e respeita o limite por IP com uma pausa entre perguntas. Consulte o [guia de operação e avaliação](docs/operations.md) para atualizar dados do D1, executar as avaliações e interpretar os logs.
+Os testes cobrem o pré-processamento, a validação e execução de consultas, a paginação de registros, os limites da análise detalhada, os filtros macro da API, perguntas de referência e a sincronização dos assets fonte/publicados. O GitHub Actions executa a suíte em cada push para `main` ou branches `codex/**` e em pull requests para `main`. O avaliador opcional `tools/evaluate_analyst.py` compara respostas reais do Worker com casos de referência e separa seleção da ferramenta, filtros, resultado estruturado, presença da resposta, fonte e recusas corretas; também informa latência. Ele chama o endpoint de IA e respeita o limite por IP com uma pausa entre perguntas. Consulte o [guia de operação e avaliação](docs/operations.md) para atualizar dados do D1, executar as avaliações e interpretar os logs.
 
 Principais diretórios e arquivos:
 

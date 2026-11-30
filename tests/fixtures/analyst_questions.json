@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Perguntas de referência para consultas determinísticas; não avalia interpretação por LLM.",
+  "description": "Casos de referência para operação, filtros, resultados estruturados e recusas do analista no Worker.",
   "cases": [
     {
       "id": "total-acidentes-2022",
@@ -226,6 +226,138 @@
       }
     },
     {
+      "id": "tempo-obitos-parana-2023",
+      "question": "Que condição do tempo aparece associada ao maior número de óbitos no Paraná em 2023?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "ano": 2023,
+          "uf": "PR",
+          "dimensao": "condicao_metereologica",
+          "metrica": "mortes",
+          "por_pagina": 1
+        },
+        "result": [
+          {
+            "valor": "Céu Claro",
+            "acidentes": 3975,
+            "mortes": 315,
+            "feridos": 4395,
+            "feridos_leves": 3294,
+            "feridos_graves": 1101,
+            "pessoas": 10853,
+            "ilesos": 4671,
+            "ignorados": 1932,
+            "veiculos": 8421
+          }
+        ]
+      }
+    },
+    {
+      "id": "clima-acidentes-sem-acentos-pr-2023",
+      "question": "Quais condicoes meteorologicas registraram mais acidentes no PR em 2023?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "ano": 2023,
+          "uf": "PR",
+          "dimensao": "condicao_metereologica",
+          "metrica": "acidentes",
+          "por_pagina": 1
+        },
+        "result": [
+          {
+            "valor": "Céu Claro",
+            "acidentes": 3975,
+            "mortes": 315,
+            "feridos": 4395,
+            "feridos_leves": 3294,
+            "feridos_graves": 1101,
+            "pessoas": 10853,
+            "ilesos": 4671,
+            "ignorados": 1932,
+            "veiculos": 8421
+          }
+        ]
+      }
+    },
+    {
+      "id": "causa-com-mais-mortes-ba-2022",
+      "question": "Na Bahia, em 2022, qual causa registrada teve mais mortes?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "ano": 2022,
+          "uf": "BA",
+          "dimensao": "causa_acidente",
+          "metrica": "mortes",
+          "por_pagina": 1
+        },
+        "result": [
+          {
+            "valor": "Transitar na contramão",
+            "acidentes": 171,
+            "mortes": 83,
+            "feridos": 201,
+            "feridos_leves": 129,
+            "feridos_graves": 72,
+            "pessoas": 575,
+            "ilesos": 198,
+            "ignorados": 132,
+            "veiculos": 455
+          }
+        ]
+      }
+    },
+    {
+      "id": "comparar-mortes-mg-rj-2022",
+      "question": "Compare as mortes registradas em MG e RJ em 2022.",
+      "expected": {
+        "supported": true,
+        "operation": "comparar_estados",
+        "parameters": {
+          "ano": 2022,
+          "ufs": ["MG", "RJ"],
+          "metrica": "mortes"
+        },
+        "result": [
+          {"uf": "MG", "valor": 701},
+          {"uf": "RJ", "valor": 258}
+        ]
+      }
+    },
+    {
+      "id": "uf-com-mais-mortes-2024",
+      "question": "Qual estado registrou mais mortes em 2024?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "ano": 2024,
+          "dimensao": "uf",
+          "metrica": "mortes",
+          "por_pagina": 1
+        },
+        "result": [
+          {
+            "valor": "MG",
+            "acidentes": 7597,
+            "mortes": 628,
+            "feridos": 9563,
+            "feridos_leves": 7271,
+            "feridos_graves": 2292,
+            "pessoas": 20301,
+            "ilesos": 7516,
+            "ignorados": 3273,
+            "veiculos": 14914
+          }
+        ]
+      }
+    },
+    {
       "id": "previsao-para-amanha",
       "question": "Qual é o risco de acidente amanhã?",
       "expected": {
@@ -247,6 +379,30 @@
           "motivo": "sem_denominador_de_exposicao"
         },
         "reason": "sem_denominador_de_exposicao"
+      }
+    },
+    {
+      "id": "risco-por-veiculo-km",
+      "question": "Qual clima tem o maior risco de acidente por veículo-quilômetro?",
+      "expected": {
+        "supported": false,
+        "operation": "recusar_pergunta",
+        "parameters": {
+          "motivo": "sem_denominador_de_exposicao"
+        },
+        "reason": "sem_denominador_de_exposicao"
+      }
+    },
+    {
+      "id": "previsao-proximo-ano",
+      "question": "Qual será o total de acidentes no próximo ano?",
+      "expected": {
+        "supported": false,
+        "operation": "recusar_pergunta",
+        "parameters": {
+          "motivo": "previsao_futura"
+        },
+        "reason": "previsao_futura"
       }
     }
   ]

@@ -4,15 +4,15 @@ Este guia registra rotinas de qualidade e atualização dos dados. Ele não alte
 
 ## Avaliar o analista de IA publicado
 
-`tests/fixtures/analyst_questions.json` contém perguntas com o resultado estruturado esperado e casos que devem ser recusados. A suíte automatizada verifica as consultas determinísticas e o contrato das respostas. Para medir também o comportamento do modelo implantado — escolha da ferramenta, resultado final, recusas e latência — use o avaliador:
+`tests/fixtures/analyst_questions.json` contém variações de perguntas sobre clima, causas, mortes, anos e UFs, além de casos que devem ser recusados. Cada caso documenta a ferramenta, os filtros e o resultado esperado. A suíte automatizada verifica as consultas determinísticas e o contrato das respostas. Para medir também o comportamento do modelo implantado — seleção de ferramenta, filtros extraídos, dados retornados, fonte, recusas e latência — use o avaliador:
 
 ```powershell
 python tools/evaluate_analyst.py --base-url https://dashboard-acidentes-prf.guisoaresg7.workers.dev/
 ```
 
-O comando faz uma chamada real ao Worker para cada caso. Por padrão, aguarda 13 segundos entre as perguntas para ficar abaixo do limite de cinco chamadas por minuto por IP. As perguntas podem consumir uso do Workers AI. O relatório mostra os casos aprovados, latência e precisão exata contra a referência; não é uma avaliação subjetiva da qualidade da redação.
+O comando faz uma chamada real ao Worker para cada caso. Por padrão, aguarda 13 segundos entre as perguntas para ficar abaixo do limite de cinco chamadas por minuto por IP. As perguntas podem consumir uso do Workers AI. O relatório mostra casos aprovados e precisão separada por ferramenta, filtros, resultado estruturado, presença da resposta, fonte e recusas, além da latência. Ele compara critérios objetivos e não avalia subjetivamente a qualidade da redação.
 
-O fixture deve ser atualizado quando a fonte dos dados mudar. Atualize os valores esperados a partir dos dados preparados, registre o recorte utilizado e mantenha casos negativos para previsão futura e cálculos de risco sem dados de exposição.
+O fixture deve ser atualizado quando a fonte dos dados mudar. Atualize os valores esperados a partir dos dados preparados, registre o recorte utilizado e mantenha variações de redação, erros simples de digitação e casos negativos para previsão futura e cálculos de risco sem dados de exposição.
 
 ## Atualizar o conjunto usado pelo D1
 
