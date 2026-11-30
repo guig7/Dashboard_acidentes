@@ -88,9 +88,10 @@ class WorkerAITests(unittest.TestCase):
         }
         ai_calls = []
 
-        def run_ai(model, options):
+        def run_ai(model, options, gateway_options):
             self.assertEqual(model, self.worker.MODEL_ID)
             self.assertIn("messages", options)
+            self.assertEqual(gateway_options, {"gateway": {"id": "default"}})
             ai_calls.append(options)
             if "tools" in options:
                 return model_response
@@ -300,51 +301,12 @@ class WorkerAITests(unittest.TestCase):
         self.assertIn("ano = ?", calls[0][0])
         self.assertIn("uf_norm = ?", calls[0][0])
 
-    def test_ai_can_analyze_filtered_record_details(self):
-        plan = {
-            "choices": [{
-                "message": {
-                    "tool_calls": [{
-                        "function": {
-                            "name": "analisar_registros",
-                            "arguments": json.dumps({
-                                "ano": 2023,
-                                "uf": "MG",
-                                "filtros": {
-                                    "br": "116",
-                                    "condicao_metereologica": "Chuva",
-                                },
-                                "agrupar_por": "causa_acidente",
-                                "metrica": "acidentes",
-                                "limite": 1,
-                            }),
-                        },
-                    }],
-                },
-            }],
-        }
+    def test_common_filtered_cause_question_uses_deterministic_path(self):
         ai_calls = []
 
-        def run_ai(model, options):
-            self.assertEqual(model, self.worker.MODEL_ID)
-            ai_calls.append(options)
-            if "tools" in options:
-                return plan
-            context = json.loads(options["messages"][1]["content"])
-            consultation = context["consultas"][0]
-            self.assertEqual(consultation["total_registros"], 85)
-            self.assertEqual(consultation["resultado"][0]["acidentes"], 19)
-            category = consultation["resultado"][0]["valor"]
-            return {
-                "choices": [{
-                    "message": {
-                        "content": (
-                            f"Em 2023, foram encontrados 85 acidentes nesse recorte. "
-                            f"A causa registrada mais frequente foi {category}, com 19 registros."
-                        ),
-                    },
-                }],
-            }
+        def run_ai(*args):
+            ai_calls.append(args)
+            raise AssertionError("A pergunta deveria usar a rota determinística.")
 
         env = types.SimpleNamespace(
             ANALYST_AI_ENABLED="true",
@@ -381,7 +343,7 @@ class WorkerAITests(unittest.TestCase):
         self.assertEqual(payload["consultas"][0]["operacao"], "analisar_registros")
         self.assertEqual(payload["consultas"][0]["total_registros"], 85)
         self.assertIn("causa registrada mais frequente", payload["resposta"])
-        self.assertEqual(len(ai_calls), 2)
+        self.assertEqual(ai_calls, [])
 
 
 if __name__ == "__main__":

@@ -207,7 +207,16 @@ class AnalystAITests(unittest.TestCase):
             "limite": 1,
         }
         record_result = {
-            "filtros": {"ano": 2023, "uf": "MG"},
+            "filtros": {
+                "ano": 2023,
+                "uf": "MG",
+                "filtros": {
+                    "br": "116",
+                    "condicao_metereologica": "Chuva",
+                },
+                "agrupar_por": "causa_acidente",
+                "metrica": "acidentes",
+            },
             "modo": "agrupamento",
             "total_registros": 20,
             "total_categorias": 4,
