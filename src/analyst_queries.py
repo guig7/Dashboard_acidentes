@@ -36,6 +36,16 @@ DISTRIBUTION_METRICS = {
     "veiculos": "veiculos",
 }
 SOURCE = "Dados PRF pré-processados do painel (2017–2024)."
+
+
+def source_for_backend(backend: object) -> str:
+    if backend == "Cloudflare D1":
+        return f"{SOURCE} Consulta detalhada executada no Cloudflare D1."
+    if backend == "JSON Static Assets":
+        return f"{SOURCE} Consulta detalhada executada nos JSONs publicados como Static Assets."
+    return SOURCE
+
+
 DistributionLoader = Callable[[int | None, str | None, str], object]
 RecordAnalyzer = Callable[[Mapping[str, object]], Mapping[str, object]]
 

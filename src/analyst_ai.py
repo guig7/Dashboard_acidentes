@@ -17,6 +17,7 @@ from analyst_queries import (
     SOURCE,
     STATES,
     execute_query,
+    source_for_backend,
 )
 from data_schema import (
     RECORD_FIELD_DESCRIPTIONS,
@@ -441,6 +442,8 @@ def analyze_question(
 
     if fast_path and fast_path[0] == "consultar_distribuicao":
         answer = _format_cause_death_ranking(consultations[0])
+    elif fast_path and fast_path[0] == "analisar_registros":
+        answer = _format_filtered_cause_ranking(consultations[0])
     else:
         answer_response = infer(build_answer_options(question, consultations))
         answer = _parse_answer_text(answer_response)
@@ -450,13 +453,24 @@ def analyze_question(
         for item in consultations
     ]
     results = [item["resultado"] for item in consultations]
+    backends = {
+        item["backend"]
+        for item in consultations
+        if isinstance(item.get("backend"), str)
+    }
+    if len(backends) == 1:
+        source = source_for_backend(next(iter(backends)))
+    elif backends:
+        source = f"{SOURCE} Consulta detalhada combinou JSON Static Assets e Cloudflare D1."
+    else:
+        source = SOURCE
     return {
         "status": "respondida",
         "resposta": answer,
         "consulta": query_descriptions[0] if len(consultations) == 1 else query_descriptions,
         "resultado": results[0] if len(consultations) == 1 else results,
         "consultas": consultations,
-        "fonte": SOURCE,
+        "fonte": source,
     }
 
 
@@ -476,6 +490,38 @@ def _resolve_common_question(
     asks_for_ranking = re.search(
         r"\b(mais|maior\w*|principa\w*|ranking|top)\b", normalized
     )
+
+    # Common filtered cause ranking: execute exactly one grouped query. Keep it
+    # deterministic so the model cannot decline or drop one of the explicit filters.
+    if asks_for_causes and asks_for_ranking:
+        year_matches = re.findall(r"\b20(?:1[7-9]|2[0-4])\b", normalized)
+        state_match = re.search(
+            r"\b(?:em|no|na)\s+(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)\b",
+            question,
+            re.IGNORECASE,
+        )
+        road_match = re.search(r"\bBR\s*[- ]?\s*(\d{1,3})\b", question, re.IGNORECASE)
+        if (
+            len(set(year_matches)) == 1
+            and state_match
+            and road_match
+            and re.search(r"\bchuva\b", normalized)
+        ):
+            return (
+                "analisar_registros",
+                {
+                    "ano": int(year_matches[0]),
+                    "uf": state_match.group(1).upper(),
+                    "filtros": {
+                        "br": road_match.group(1),
+                        "condicao_metereologica": "Chuva",
+                    },
+                    "agrupar_por": "causa_acidente",
+                    "metrica": "mortes" if asks_about_deaths else "acidentes",
+                    "limite": 1,
+                },
+            )
+
     if not (asks_for_causes and asks_about_deaths and asks_for_ranking):
         return None
 
@@ -540,6 +586,47 @@ def _format_cause_death_ranking(
         f"As causas registradas associadas ao maior número de mortes {period} foram: "
         f"{'; '.join(formatted)}. Esses totais somam as mortes nos acidentes de cada categoria "
         "registrada e não demonstram, por si só, causalidade."
+    )
+
+
+def _format_filtered_cause_ranking(consultation: Mapping[str, object]) -> str:
+    filters = consultation.get("filtros")
+    if not isinstance(filters, Mapping):
+        return _REFUSAL_REASONS["dados_insuficientes"]
+    year = filters.get("ano")
+    state = filters.get("uf")
+    record_filters = filters.get("filtros")
+    if not isinstance(record_filters, Mapping):
+        return _REFUSAL_REASONS["dados_insuficientes"]
+    road = record_filters.get("br")
+    weather = record_filters.get("condicao_metereologica")
+    metric = filters.get("metrica")
+    rows = consultation.get("resultado")
+
+    scope = []
+    if isinstance(year, int):
+        scope.append(f"em {year}")
+    if isinstance(state, str):
+        scope.append(f"em {state}")
+    if isinstance(road, str):
+        scope.append(f"na BR-{road}")
+    if isinstance(weather, str):
+        scope.append(f"com condição registrada como {weather.casefold()}")
+    scope_text = ", ".join(scope)
+
+    if not isinstance(rows, list) or not rows:
+        return f"Não encontrei registros para o recorte: {scope_text}."
+    row = rows[0]
+    if not isinstance(row, Mapping) or not isinstance(row.get("valor"), str):
+        return _REFUSAL_REASONS["dados_insuficientes"]
+    value = row.get(metric) if isinstance(metric, str) else None
+    if isinstance(value, bool) or not isinstance(value, int):
+        return _REFUSAL_REASONS["dados_insuficientes"]
+    metric_label = "mortes" if metric == "mortes" else "acidentes"
+    return (
+        f"Para o recorte {scope_text}, a causa registrada mais frequente foi "
+        f"{row['valor']}, associada a {format(value, ',').replace(',', '.')} {metric_label}. "
+        "A contagem descreve os registros e não demonstra causalidade."
     )
 
 

@@ -129,7 +129,7 @@ O Worker limita a frequência das perguntas e registra métricas operacionais se
 
 ### Consultas detalhadas com Cloudflare D1
 
-D1 é o banco ativo para consultas detalhadas feitas pelo analista. Os registros paginados do dashboard, indicadores e distribuições continuam sendo carregados dos arquivos JSON preparados. O Worker valida os filtros e executa consultas parametrizadas no D1; o modelo não escreve nem executa SQL. O leitor JSON permanece como alternativa para ambientes sem o binding `DB`. Os detalhes de provisionamento, carga e limites do D1 estão no [guia operacional](docs/operations.md).
+D1 é o banco ativo para consultas detalhadas feitas pelo analista. Os registros paginados do dashboard, indicadores e distribuições continuam sendo carregados dos arquivos JSON preparados. O Worker valida os filtros e executa consultas parametrizadas no D1; o modelo não escreve nem executa SQL. O leitor JSON permanece como alternativa para ambientes sem o binding `DB`. Nas respostas de consultas detalhadas, os campos `fonte` e `backend` identificam se a execução ocorreu no D1 ou nos JSONs publicados como Static Assets. Os detalhes de provisionamento, carga e limites do D1 estão no [guia operacional](docs/operations.md).
 
 ### Exemplo de pergunta ao analista
 

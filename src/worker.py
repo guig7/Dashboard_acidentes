@@ -15,7 +15,12 @@ from analyst_ai import (
     is_ai_enabled,
     validate_question,
 )
-from analyst_queries import QueryDataError, QueryValidationError, execute_query
+from analyst_queries import (
+    QueryDataError,
+    QueryValidationError,
+    execute_query,
+    source_for_backend,
+)
 from data_schema import ANALYTIC_DIMENSIONS
 from d1_record_queries import analyze_d1_records
 from record_queries import (
@@ -139,14 +144,20 @@ def analyze_prepared_records(query, telemetry=None):
 
         if telemetry is not None:
             telemetry["record_backend"] = "d1"
-        return analyze_d1_records(query, execute_d1)
+        return {
+            **analyze_d1_records(query, execute_d1),
+            "backend": "Cloudflare D1",
+        }
     if telemetry is not None:
         telemetry["record_backend"] = "json"
-    return analyze_records(
-        load_record_manifest(),
-        query,
-        load_record_chunk,
-    )
+    return {
+        **analyze_records(
+            load_record_manifest(),
+            query,
+            load_record_chunk,
+        ),
+        "backend": "JSON Static Assets",
+    }
 
 
 def load_analytics_for_request():
@@ -225,6 +236,7 @@ def consulta_analista():
         abort(400, description=str(error))
     except (QueryDataError, RecordDataError) as error:
         abort(503, description=str(error))
+    result["fonte"] = source_for_backend(result.get("backend"))
     return jsonify(result)
 
 
