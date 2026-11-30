@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1120" viewBox="0 0 1600 1120" role="img" aria-labelledby="title description">
   <title id="title">Como funciona o Painel de Acidentes em Rodovias Federais</title>
-  <desc id="description">Fluxograma da preparação dos dados, publicação de arquivos JSON e GeoJSON, atendimento pela API do Cloudflare Worker e respostas do analista com Workers AI.</desc>
+  <desc id="description">Fluxograma da preparação de dados, armazenamento em Cloudflare Assets e D1, dashboard servido pelo Worker e fluxo de perguntas do analista com Workers AI.</desc>
   <defs>
     <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#07111f"/>
@@ -83,8 +83,10 @@
     <text x="968" y="366" class="small">O Worker lê os arquivos preparados; não processa o CSV bruto a cada acesso.</text>
   </g>
 
-  <path d="M1236 390 V425" fill="none" stroke="#45d7ff" stroke-width="3" marker-end="url(#arrow)"/>
-  <text x="1252" y="414" class="arrow-label">binding ASSETS</text>
+  <path d="M1188 482 V400" fill="none" stroke="#45d7ff" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="1174" y="420" text-anchor="end" class="arrow-label">consulta ASSETS</text>
+  <path d="M1230 390 V470" fill="none" stroke="#45d7ff" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="1244" y="442" class="arrow-label">JSON/GeoJSON</text>
 
   <text x="74" y="454" class="section">2 · USO DO DASHBOARD</text>
 
@@ -120,22 +122,24 @@
     <text x="948" y="521" text-anchor="middle" class="tag" fill="#9cecff">CLOUDFLARE WORKER</text>
     <text x="872" y="562" class="card-title">Python + Flask</text>
     <text x="872" y="592" class="body">Valida filtros e parâmetros</text>
-    <text x="872" y="620" class="body">Consulta os JSONs via ASSETS</text>
-    <text x="872" y="648" class="body">Calcula, agrupa ou pagina resultados</text>
+    <text x="872" y="620" class="body">Lê dados preparados via ASSETS</text>
+    <text x="872" y="648" class="body">Usa D1 para consultas detalhadas</text>
   </g>
 
   <path d="M1246 583 H1294" fill="none" stroke="#45d7ff" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="1270" y="569" text-anchor="middle" class="arrow-label">consultas</text>
 
   <g>
     <rect x="1306" y="482" width="222" height="202" rx="18" fill="#101e2d" stroke="#31516a" class="card"/>
-    <text x="1328" y="526" class="card-title">Dashboard</text>
-    <text x="1328" y="562" class="body">Indicadores</text>
-    <text x="1328" y="590" class="body">Gráficos</text>
-    <text x="1328" y="618" class="body">Tabelas</text>
-    <text x="1328" y="646" class="body">Mapa</text>
+    <rect x="1328" y="504" width="88" height="25" rx="12" fill="#1a3549"/>
+    <text x="1372" y="521" text-anchor="middle" class="tag" fill="#7bdfff">BANCO ATIVO</text>
+    <text x="1328" y="562" class="card-title">Cloudflare D1</text>
+    <text x="1328" y="592" class="body">Consultas detalhadas</text>
+    <text x="1328" y="620" class="body">do analista</text>
+    <text x="1328" y="652" class="small">SQL parametrizado no Worker</text>
   </g>
-  <path d="M1417 698 V719 H590 V694" fill="none" stroke="#45d7ff" stroke-width="2.5" marker-end="url(#arrow)"/>
-  <text x="1000" y="713" text-anchor="middle" class="arrow-label">resposta JSON para a interface</text>
+  <path d="M930 684 V728 H600 V690" fill="none" stroke="#45d7ff" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="760" y="719" text-anchor="middle" class="arrow-label">resposta JSON do Worker para a interface no navegador</text>
 
   <rect x="72" y="740" width="1456" height="1" fill="#244055"/>
   <text x="74" y="776" class="section">3 · CAMINHO DE UMA PERGUNTA À IA</text>
@@ -157,9 +161,9 @@
     <circle cx="596" cy="842" r="17" fill="#15506a"/>
     <text x="596" y="847" text-anchor="middle" class="tag" fill="#c1f3ff">2</text>
     <text x="626" y="849" class="card-title">Worker executa consultas seguras</text>
-    <text x="584" y="890" class="body">Valida filtros; soma, compara, agrupa</text>
-    <text x="584" y="918" class="body">ou busca registros nas partições JSON.</text>
-    <text x="584" y="950" class="small">Limites de recorte, varredura e amostra são aplicados.</text>
+    <text x="584" y="890" class="body">Valida filtros e consulta dados</text>
+    <text x="584" y="918" class="body">preparados em Assets ou registros no D1.</text>
+    <text x="584" y="950" class="small">Consultas parametrizadas; o modelo não gera SQL.</text>
   </g>
 
   <path d="M1042 891 H1092" fill="none" stroke="#b9a2ff" stroke-width="3" marker-end="url(#arrowPurple)"/>
@@ -174,8 +178,8 @@
     <text x="1128" y="950" class="small">A interface exibe a resposta e suas evidências.</text>
   </g>
 
-  <path d="M1306 980 V1006 H596 V690" fill="none" stroke="#b9a2ff" stroke-width="2.5" stroke-dasharray="7 7" marker-end="url(#arrowPurple)"/>
-  <text x="950" y="1001" text-anchor="middle" class="ai-label">resposta fundamentada volta ao navegador</text>
+  <path d="M1306 980 V716 H1160 V684" fill="none" stroke="#b9a2ff" stroke-width="2.5" stroke-dasharray="7 7" marker-end="url(#arrowPurple)"/>
+  <text x="1260" y="710" text-anchor="middle" class="ai-label">texto sintetizado retorna ao Worker</text>
 
   <rect x="72" y="1024" width="1456" height="58" rx="14" fill="#101b29" stroke="#344457"/>
   <text x="96" y="1049" class="small">
