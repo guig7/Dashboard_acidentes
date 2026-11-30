@@ -143,7 +143,8 @@ class WorkerAITests(unittest.TestCase):
                 "load_analytics_dimension",
                 side_effect=load_distribution,
             ),
-        ), self.assertLogs(self.worker.app.logger, level="INFO") as captured_logs:
+            self.assertLogs(self.worker.app.logger, level="INFO") as captured_logs,
+        ):
             response = self.worker.app.test_client().post(
                 "/api/analista/perguntar",
                 json={
