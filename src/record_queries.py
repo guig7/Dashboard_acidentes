@@ -306,11 +306,6 @@ def validate_record_analysis(payload: object) -> ValidatedRecordAnalysis:
         if start_date.year == end_date.year and start_date.year in YEARS:
             year = start_date.year
 
-    if year is None and state is None:
-        raise RecordScopeError(
-            "Para buscar registros individuais, informe um ano ou uma UF."
-        )
-
     group_by_value = query.get("agrupar_por")
     if group_by_value is not None and (
         not isinstance(group_by_value, str)
@@ -318,6 +313,12 @@ def validate_record_analysis(payload: object) -> ValidatedRecordAnalysis:
     ):
         raise RecordValidationError("'agrupar_por' contém um campo não suportado.")
     group_by = cast(str | None, group_by_value)
+
+    if year is None and state is None and (group_by is None or not filters):
+        raise RecordScopeError(
+            "Para buscar registros individuais, informe um ano ou uma UF; "
+            "agregações de todo o período exigem filtros exatos e agrupamento."
+        )
 
     metric = query.get("metrica", "acidentes")
     if not isinstance(metric, str) or metric not in _ANALYSIS_METRIC_FIELDS:

@@ -156,9 +156,11 @@ _TOOL_DEFINITIONS = [
         "name": "analisar_registros",
         "description": (
             "Busca registros individuais e cruza vários filtros da base, ou agrupa os "
-            "registros por um campo. Informe ano ou UF para limitar a busca. Use esta "
-            "operação para perguntas que combinem condições, BR, município, causa, data, "
-            "horário ou quilômetro."
+            "registros por um campo. Para uma agregação de todo o período, use um filtro "
+            "exato e um campo de agrupamento em uma única chamada; não divida a consulta "
+            "por ano. No D1, esse agrupamento é executado pelo banco; no leitor JSON, "
+            "buscas amplas continuam sujeitas ao limite de escopo. Use esta operação para "
+            "perguntas que combinem condições, BR, município, causa, data, horário ou km."
         ),
         "parameters": {
             "type": "object",
@@ -255,9 +257,16 @@ _SYSTEM_PROMPT = (
     "Para pergunta composta como 'Qual estado teve mais acidentes em 2023 e qual a maior "
     "causa nesse período?', chame consultar_distribuicao para a UF e listar_causas com "
     "ano=2023 e limite=1. "
+    "Para saber qual UF teve mais acidentes classificados como 'Com Vítimas Fatais' em "
+    "todo o período, faça uma única chamada analisar_registros com filtros="
+    "{'classificacao_acidente':'Com Vítimas Fatais'}, agrupar_por='uf', "
+    "metrica='acidentes' e limite=1. Omita ano e UF, não divida por ano e não confunda "
+    "quantidade de acidentes fatais com quantidade de mortes. "
     "Use analisar_registros quando a pergunta combinar filtros de campos ou pedir "
-    "detalhes de ocorrências. Para essa operação, informe ano ou UF, prefira ambos, "
-    "e use data_inicio/data_fim ou km_min/km_max para faixas. Use agrupar_por para "
+    "detalhes de ocorrências. Para amostras ou buscas de registros, informe ano ou UF, "
+    "prefira ambos; para agregações de todo o período, use filtro exato e agrupamento "
+    "em uma única chamada. Use data_inicio/data_fim ou km_min/km_max para faixas. "
+    "Use agrupar_por para "
     "comparar vários valores dentro do recorte; sem agrupamento, selecione em campos "
     "apenas as colunas úteis. Para perguntas gerais sem recorte, prefira as distribuições "
     "já preparadas. Não tente consultar mais de dois conjuntos de registros por pergunta. "
