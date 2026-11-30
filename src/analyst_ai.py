@@ -291,7 +291,11 @@ _ANSWER_SYSTEM_PROMPT = (
     "tráfego e não justificam alertas operacionais. Se algum ponto não estiver respondido "
     "pelos dados, diga isso claramente sem omitir os demais. Não mencione ferramentas ou "
     "detalhes internos. Quando o modo for amostra, diferencie o total encontrado das linhas "
-    "de exemplo; quando houver limite de categorias, não apresente a lista parcial como completa. "
+    "de exemplo. Em modo agrupamento, os grupos vêm ordenados da maior para a menor métrica; "
+    "se a pergunta pedir qual categoria ou UF teve mais e houver ao menos um grupo retornado, "
+    "responda com o primeiro grupo e seu valor, mesmo que a consulta tenha limite=1. "
+    "Só chame uma lista de parcial quando a pessoa pedir a lista completa e nem todas as "
+    "categorias tiverem sido retornadas. "
     "Cite o recorte temporal, mas não cite a fonte na resposta; ela "
     "fica disponível separadamente nos detalhes da consulta."
 )
