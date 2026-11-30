@@ -14,6 +14,28 @@ O comando faz uma chamada real ao Worker para cada caso. Por padrão, aguarda 13
 
 O fixture deve ser atualizado quando a fonte dos dados mudar. Atualize os valores esperados a partir dos dados preparados, registre o recorte utilizado e mantenha variações de redação, erros simples de digitação e casos negativos para previsão futura e cálculos de risco sem dados de exposição.
 
+## Provisionar outro banco D1
+
+A implantação publicada já usa o banco D1 `dashboard-acidentes-prf`, vinculado como `DB` em `wrangler.jsonc`. A carga conferida contém 547.347 registros e 547.347 IDs únicos. Os passos abaixo se destinam a criar uma cópia em outro ambiente, não a recriar o banco que atende ao site.
+
+1. Crie um banco D1 na conta Cloudflare e configure o binding no Wrangler com o `database_id` fornecido pela Cloudflare:
+
+   ```jsonc
+   "d1_databases": [
+     {
+       "binding": "DB",
+       "database_name": "dashboard-acidentes-prf",
+       "database_id": "ID_REAL_DO_BANCO",
+       "migrations_dir": "migrations"
+     }
+   ]
+   ```
+
+2. Gere os arquivos SQL a partir de `public/data/records/` com `python tools/build_d1_seed.py`. A saída padrão é `build/d1-seed/`, ignorada pelo Git, e precisa estar vazia. Para substituir dados preexistentes em uma base isolada, use `--replace-existing`; o manifesto lista `reset.sql` antes dos lotes de importação.
+3. Aplique as migrações com `wrangler d1 migrations apply dashboard-acidentes-prf --remote` e importe os lotes na ordem do `manifest.json`. Valide o total de registros, os IDs únicos, totais por ano/UF e algumas consultas detalhadas antes de apontar um Worker para esse banco. Nunca execute `reset.sql` no banco em uso: durante a recarga, as consultas ficariam incompletas.
+
+A preparação local contém 547.347 registros. Uma validação de carga anterior produziu 343,2 MiB em SQLite; a carga remota reportou 361.828.352 bytes (cerca de 345 MiB), com as contagens conferidas. O tamanho pode variar conforme os dados e índices. Consulte os [limites](https://developers.cloudflare.com/d1/platform/limits/) e [preços](https://developers.cloudflare.com/d1/platform/pricing/) atuais antes de carregar outra base. Na documentação atual, o plano Free inclui 5 milhões de linhas lidas por dia, 100 mil linhas gravadas por dia, 500 MB por banco e 5 GB de armazenamento total por conta; exceder as cotas diárias de leitura ou gravação faz consultas falharem até a renovação dos limites.
+
 ## Atualizar o conjunto usado pelo D1
 
 O dashboard e as consultas detalhadas precisam representar a mesma versão da fonte. Gere JSONs e arquivos de carga a partir do mesmo conjunto preparado. Para substituir um dataset previamente carregado, gere a carga incluindo o SQL de limpeza:

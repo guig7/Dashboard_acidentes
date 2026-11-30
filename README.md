@@ -21,6 +21,10 @@ Os resultados representam o que foi registrado na base. Por si só, não demonst
 
 O seletor de BR é independente dos demais componentes: ele destaca o traçado e filtra as ocorrências **do mapa**, mas não altera indicadores, gráficos nem tabelas.
 
+## O conjunto em números
+
+Na versão de dados preparada neste projeto, referente a 2017–2024, há **547.347 acidentes registrados**, **43.635 mortes** e **604.570 feridos**. A série anual contém 89.567 acidentes registrados em 2017 e 60.365 em 2024. São contagens da base histórica; diferenças entre anos não medem, sozinhas, mudanças no risco de trânsito. Os números podem mudar quando a fonte for atualizada.
+
 ## Arquitetura
 
 O CSV bruto é processado antes da publicação. O Worker não baixa nem percorre o CSV a cada acesso; ele consulta os arquivos preparados publicados como Static Assets. A interface obtém dados da API ou carrega diretamente os recursos públicos necessários ao mapa.
@@ -61,7 +65,7 @@ Os principais recursos gerados em `public/data/` são:
 | `roads/` | Geometrias das rodovias e limites do Brasil e dos estados em GeoJSON. |
 | `roads/accidents/` | Ocorrências geolocalizadas organizadas por BR para a seleção de rodovia no mapa. |
 
-O pré-processamento gera os recortes necessários para “todos”, cada ano, cada UF e cada combinação de ano e UF. Os arquivos completos de registros são divididos em blocos, em vez de um único JSON grande. Isso permite que a API localize a partição relevante sem entregar a base inteira ao navegador.
+Resumos e distribuições são preparados para “todos”, cada ano, cada UF e cada combinação de ano e UF. Os registros completos são organizados em blocos por ano e UF; a API lê apenas os blocos necessários à página e aos filtros solicitados, em vez de enviar todos os registros em uma única resposta.
 
 **Totais e amostras são coisas diferentes.** Resumos e distribuições contam os registros do recorte, inclusive os que não têm coordenadas. O mapa apresenta somente ocorrências geolocalizadas e pode limitar os pontos desenhados para manter a navegação responsiva: até 2.000 no mapa geral, até 500 nos mapas com filtros de ano/UF e até 2.500 pontos exibidos quando uma BR está selecionada. Quando houver limite, pontos visíveis não devem ser interpretados como todos os acidentes do recorte; o status do mapa informa o total correspondente.
 
@@ -71,7 +75,7 @@ O pré-processamento gera os recortes necessários para “todos”, cada ano, c
 2. Os filtros globais são enviados como `ano` e `uf` às rotas correspondentes. A API valida esses parâmetros e seleciona os JSONs já preparados para o recorte.
 3. A tabela de distribuições busca uma dimensão e uma métrica por página; a tabela de registros solicita uma página do manifesto e dos blocos necessários.
 4. O mapa obtém a amostra geolocalizada adequada ao filtro. Ao selecionar uma BR, carrega as ocorrências e o traçado da rodovia e aplica ano/UF no mapa.
-5. Os recursos geográficos usam cache de promessas em andamento para evitar downloads duplicados. As requisições têm timeout e uma sequência de atualização impede que uma resposta antiga substitua os dados de filtros mais recentes. Em mudanças rápidas nos filtros globais, a atualização é agrupada por um debounce curto.
+5. A interface sincroniza as respostas com os filtros atuais, para que uma consulta iniciada antes de uma mudança rápida não substitua os dados do recorte mais recente.
 
 Erros de API ou de carregamento do mapa são sinalizados na interface; os dados anteriores não devem ser apresentados como se correspondessem a um novo recorte.
 
@@ -119,35 +123,47 @@ O fluxo de uma pergunta é:
 
 Os filtros globais do dashboard não são aplicados automaticamente à pergunta: o usuário deve incluir na pergunta o ano, a UF ou outro recorte desejado. Buscas detalhadas muito amplas são recusadas e solicitam um recorte menor. Perguntas fora do escopo, previsões futuras e cálculos de risco sem dados de exposição também devem ser recusados.
 
-O modelo configurado é `@cf/zai-org/glm-4.7-flash`, vinculado pelo binding `AI`. O planejamento tem limite de 512 tokens de conclusão e a síntese, de 700; a resposta textual é limitada a 2.000 caracteres. O binding e a variável `ANALYST_AI_ENABLED` são declarados em `wrangler.jsonc`.
+O modelo configurado é `@cf/zai-org/glm-4.7-flash`, vinculado pelo binding `AI`. O recurso é controlado pela variável `ANALYST_AI_ENABLED` em `wrangler.jsonc`.
 
-O endpoint de perguntas usa o Rate Limiting API do Workers, configurado para cinco chamadas por minuto por chave de IP. Esse controle limita a frequência, mas não estabelece um teto global ou diário de consumo. Para perguntas processadas após a validação e a verificação do limite, o Worker registra um evento estruturado com duração, resultado, ferramentas acionadas, chamadas ao modelo e consultas D1; o evento não inclui o texto da pergunta nem o IP. O uso de Workers AI deve ser acompanhado no painel da Cloudflare. A aplicação não mantém conversas, não envia prompts ao AI Gateway e não implementa um orçamento global rígido. Limites, retenção e cobrança dependem da configuração e do plano da Cloudflare.
+O Worker limita a frequência das perguntas e registra métricas operacionais sem incluir o texto enviado nem o IP. Esse controle não é um teto global de consumo. A aplicação não armazena conversas. Consulte o [guia operacional](docs/operations.md) para detalhes de observabilidade e limites da plataforma.
 
 ### Consultas detalhadas com Cloudflare D1
 
-D1 é o banco ativo para as consultas detalhadas do analista nesta implantação; ele não substitui o armazenamento JSON do dashboard inteiro. `GET /api/registros`, indicadores, distribuições e consultas agregadas continuam lendo os JSONs preparados. Somente a ferramenta `analisar_registros` usa D1. O leitor JSON permanece como alternativa para ambientes sem o binding `DB`. Em ambos os caminhos, os argumentos passam pela mesma validação; no D1, o código executa consultas parametrizadas e nunca SQL fornecido pelo modelo.
+D1 é o banco ativo para consultas detalhadas feitas pelo analista. Os registros paginados do dashboard, indicadores e distribuições continuam sendo carregados dos arquivos JSON preparados. O Worker valida os filtros e executa consultas parametrizadas no D1; o modelo não escreve nem executa SQL. O leitor JSON permanece como alternativa para ambientes sem o binding `DB`. Os detalhes de provisionamento, carga e limites do D1 estão no [guia operacional](docs/operations.md).
 
-A integração inclui o esquema em `migrations/`, índices em uma segunda migração e `tools/build_d1_seed.py`, que transforma os registros JSON preparados em arquivos SQL retomáveis. A ferramenta de preparação não cria banco nem envia dados. O banco remoto `dashboard-acidentes-prf` foi criado, as migrações foram aplicadas e o binding `DB` em `wrangler.jsonc` aponta para ele. A carga foi conferida no D1: 547.347 registros e 547.347 IDs únicos. O Worker com D1 foi publicado e verificado.
+### Exemplo de pergunta ao analista
 
-Para provisionar outro banco D1 em um ambiente separado:
+O endpoint recebe uma pergunta em português e retorna a resposta junto com a operação, os filtros, os dados consultados e a fonte. Exemplo para `POST /api/analista/perguntar`:
 
-1. Crie o banco D1 na conta Cloudflare e adicione à configuração Wrangler um binding com o nome e o `database_id` real:
+```json
+{
+  "pergunta": "Quantos acidentes foram registrados em 2022?"
+}
+```
 
-   ```jsonc
-   "d1_databases": [
-     {
-       "binding": "DB",
-       "database_name": "dashboard-acidentes-prf",
-       "database_id": "ID_REAL_DO_BANCO",
-       "migrations_dir": "migrations"
-     }
-   ]
-   ```
+Resposta ilustrativa, baseada nos dados preparados do projeto:
 
-2. Gere os arquivos SQL a partir de `public/data/records/`, já preparado por `tools/build_data.py`, usando `python tools/build_d1_seed.py`. A saída padrão é `build/d1-seed/`, ignorada pelo Git; a ferramenta recusa uma pasta de saída que não esteja vazia. Para substituir um conjunto carregado, use `--replace-existing`; o manifesto gerado indicará `reset.sql` como primeira etapa e listará a ordem de importação.
-3. Aplique as migrações com `wrangler d1 migrations apply dashboard-acidentes-prf --remote` e importe sequencialmente cada arquivo listado em `manifest.json`. Execute `reset.sql` somente no banco isolado de preparação e carregue todos os lotes antes de validar contagens e IDs. Não limpe a tabela em uso pelo site: isso deixaria as consultas detalhadas incompletas durante a recarga. Troque o binding para a base preparada após a validação e faça o deploy correspondente.
+```json
+{
+  "status": "respondida",
+  "resposta": "Em 2022, foram registrados 64.606 acidentes.",
+  "consulta": {
+    "operacao": "consultar_resumo",
+    "filtros": { "ano": 2022, "uf": null }
+  },
+  "resultado": { "acidentes": 64606 },
+  "consultas": [
+    {
+      "operacao": "consultar_resumo",
+      "filtros": { "ano": 2022, "uf": null },
+      "resultado": { "acidentes": 64606 }
+    }
+  ],
+  "fonte": "Dados PRF pré-processados do painel (2017–2024)."
+}
+```
 
-A preparação contém 547.347 registros. A validação local dos arquivos SQL produziu um SQLite de 343,2 MiB e confirmou IDs distintos. Na carga do banco remoto usado pela implantação, o Wrangler informou 361.828.352 bytes (aproximadamente 345 MiB) e a contagem foi confirmada; o tamanho pode variar conforme os dados e índices. Na documentação atual, o plano Free do D1 inclui até 5 milhões de linhas lidas por dia, 100 mil linhas gravadas por dia, 500 MB por banco e 5 GB de armazenamento total por conta. Desde setembro de 2026, exceder os limites diários de leitura ou gravação faz as consultas D1 falharem até o limite ser reiniciado. Antes de provisionar ou carregar outro banco, confira os [limites](https://developers.cloudflare.com/d1/platform/limits/) e [preços](https://developers.cloudflare.com/d1/platform/pricing/) atuais e estime o uso para o plano da conta.
+O texto da resposta pode variar; a consulta, os filtros e o resultado estruturado permitem conferir de onde veio a informação.
 
 ## Fontes, testes e estrutura do repositório
 
