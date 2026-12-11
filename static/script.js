@@ -26,6 +26,7 @@ let accidentHeatLayer = null;
 let accidentMode = 'points';
 let roadLayer           = null;
 let roadGlowLayer       = null;
+const MAX_ROAD_ACCIDENT_POINTS = 5000;
 let countryLayer        = null;
 let stateLayer           = null;
 let roadGeometries      = new Map();
@@ -988,7 +989,7 @@ async function carregarMapa() {
             if (!Array.isArray(rows)) throw new Error(`Os dados de acidentes da BR-${selectedBr} estão em formato inválido.`);
             registros = rows.filter(row => (!filters.ano || String(row[11]) === filters.ano) && (!filters.uf || row[2] === filters.uf))
                 .map(row => ({ latitude: row[0], longitude: row[1], uf: row[2], municipio: row[3], data: row[4], horario: row[5], causa_acidente: row[6], classificacao_acidente: row[7], mortos: row[8], feridos: row[9], km: row[10], ano: row[11] }));
-            status.textContent = `BR-${selectedBr}: ${formatNum(registros.length)} acidentes no recorte atual${registros.length > 2500 ? ' (até 2.500 pontos exibidos)' : ''}. O filtro BR afeta o mapa.`;
+            status.textContent = `BR-${selectedBr}: ${formatNum(registros.length)} acidentes no recorte atual${registros.length > MAX_ROAD_ACCIDENT_POINTS ? ` (amostra de até ${formatNum(MAX_ROAD_ACCIDENT_POINTS)} pontos exibidos)` : ''}. O filtro BR afeta o mapa.`;
             window.selectedRoadGeometry = { geometry, br: selectedBr };
             window.brazilBoundary = boundary;
             window.brazilStates = states;
@@ -1079,10 +1080,10 @@ async function carregarMapa() {
         renderedMapFilterState = { uf: filters.uf, br: filters.br };
         if (!selectedBr) ajustarEnquadramentoMapa(filters.uf);
         const fullCount = registros.length;
-        if (fullCount > 2500) {
+        if (fullCount > MAX_ROAD_ACCIDENT_POINTS) {
             // Stable sampling keeps the map responsive while retaining broad geographic coverage.
-            const stride = Math.ceil(fullCount / 2500);
-            registros = registros.filter((_, index) => index % stride === 0).slice(0, 2500);
+            const stride = Math.ceil(fullCount / MAX_ROAD_ACCIDENT_POINTS);
+            registros = registros.filter((_, index) => index % stride === 0).slice(0, MAX_ROAD_ACCIDENT_POINTS);
         }
 
         const popupStyle = `
@@ -1139,7 +1140,7 @@ async function carregarMapa() {
                 weight: 1,
                 opacity: 0.95,
                 fillColor: hasDeaths ? '#ff3b4f' : '#00e5ff',
-                fillOpacity: 0.9
+                fillOpacity: 1
             }).bindPopup(popup);
             point.hasDeaths = hasDeaths;
             accidentPointsLayer.addLayer(point);
@@ -1276,7 +1277,7 @@ function mostrarGeometriaRodovia(collection, br, uf) {
             renderer: L.canvas({ pane: 'roadGlowPane', padding: 0.5 }),
             filter: visibleRoute,
             interactive: false,
-            style: { color: '#00b8ff', weight: 12, opacity: 0.28 }
+            style: { color: '#00b8ff', weight: 8, opacity: 0.14 }
         }).addTo(map);
     } else {
         roadGlowLayer = null;
@@ -1287,7 +1288,7 @@ function mostrarGeometriaRodovia(collection, br, uf) {
         renderer: L.canvas({ pane: 'roadPane', padding: 0.5 }),
         filter: visibleRoute,
         style: br
-            ? { color: '#00e5ff', weight: 5, opacity: 1 }
+            ? { color: '#00e5ff', weight: 3.5, opacity: 0.92 }
             : { color: '#00a9c7', weight: 1.8, opacity: 0.58 },
         onEachFeature: (feature, layer) => {
             const featureBr = String(feature.properties.br);
