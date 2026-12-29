@@ -68,7 +68,7 @@ Os principais recursos gerados em `public/data/` são:
 
 Resumos e distribuições são preparados para “todos”, cada ano, cada UF e cada combinação de ano e UF. Os registros completos são organizados em blocos por ano e UF; a API lê apenas os blocos necessários à página e aos filtros solicitados, em vez de enviar todos os registros em uma única resposta.
 
-**Totais e amostras são coisas diferentes.** Resumos e distribuições contam os registros do recorte, inclusive os que não têm coordenadas. O mapa apresenta somente ocorrências geolocalizadas e pode limitar os pontos desenhados para manter a navegação responsiva: até 2.000 no mapa geral, até 500 nos mapas com filtros de ano/UF e até 5.000 pontos exibidos quando uma BR está selecionada. Quando houver limite, pontos visíveis não devem ser interpretados como todos os acidentes do recorte; o status do mapa informa o total correspondente.
+**Totais e amostras são coisas diferentes.** Resumos e distribuições contam os registros do recorte, inclusive os que não têm coordenadas. O mapa apresenta somente ocorrências geolocalizadas e pode limitar os pontos desenhados para manter a navegação responsiva: até 2.000 no mapa geral, até 500 nos mapas com filtros de ano/UF e até 5.000 pontos exibidos quando uma BR está selecionada. Quando houver limite, pontos visíveis não devem ser interpretados como todos os acidentes do recorte; o status do mapa informa quantos foram exibidos e o total correspondente.
 
 ## Como o dashboard carrega os dados
 
@@ -168,7 +168,7 @@ O texto da resposta pode variar; a consulta, os filtros e o resultado estruturad
 
 ## Fontes, testes e estrutura do repositório
 
-Os testes cobrem o pré-processamento, a validação e execução de consultas, a paginação de registros, os limites da análise detalhada, os filtros macro da API, perguntas de referência e a sincronização dos assets fonte/publicados. O GitHub Actions executa essa suíte em cada push para `main` ou branches `codex/**` e em pull requests para `main`.
+Os testes cobrem o pré-processamento, a validação e execução de consultas, a paginação de registros, os limites da análise detalhada, os filtros macro da API, perguntas de referência, os estados de carregamento e erro da interface, a acessibilidade básica da página e a sincronização dos assets fonte/publicados. O GitHub Actions executa essa suíte em cada push para `main` ou branches `codex/**` e `claude/**` e em pull requests para `main`.
 
 ### Avaliação do analista
 

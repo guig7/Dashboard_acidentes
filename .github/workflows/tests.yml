@@ -2,7 +2,7 @@ name: Test dashboard
 
 on:
   push:
-    branches: [main, "codex/**"]
+    branches: [main, "codex/**", "claude/**"]
   pull_request:
     branches: [main]
 
