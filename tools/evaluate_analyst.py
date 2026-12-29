@@ -11,12 +11,12 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 FIXTURE_PATH = ROOT / "tests" / "fixtures" / "analyst_questions.json"
-from analyst_queries import SOURCE
+from analyst_queries import SOURCE, source_for_backend
 
 FILTER_DEFAULTS = {
     "consultar_resumo": {"ano": None, "uf": None},
     "comparar_estados": {"ano": None},
-    "listar_causas": {"ano": None, "uf": None, "limite": 5},
+    "listar_causas": {"ano": None, "uf": None},
     "consultar_serie": {
         "uf": None,
         "ano_inicio": 2017,
@@ -26,9 +26,24 @@ FILTER_DEFAULTS = {
         "ano": None,
         "uf": None,
         "pagina": 1,
-        "por_pagina": 10,
+    },
+    "analisar_registros": {
+        "ano": None,
+        "uf": None,
+        "filtros": {},
+        "data_inicio": None,
+        "data_fim": None,
+        "km_min": None,
+        "km_max": None,
     },
 }
+# Questions rarely say how many rows they want, so list sizes are not exact filters.
+LIST_SIZE_PARAMETERS = frozenset({"limite", "por_pagina"})
+SOURCES = frozenset({
+    SOURCE,
+    source_for_backend("Cloudflare D1"),
+    source_for_backend("JSON Static Assets"),
+})
 
 
 def _request(base_url, question, timeout):
@@ -50,6 +65,16 @@ def _request(base_url, question, timeout):
         return error.code, payload
     except (TimeoutError, URLError) as error:
         return None, {"erro": str(error)}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, {"erro": "O endpoint não retornou JSON."}
+
+
+def _covers_expected_result(actual, expected):
+    """Accept extra rows after the expected ones when the query returns a ranked list."""
+    result = expected["result"]
+    if LIST_SIZE_PARAMETERS & set(expected.get("parameters", {})) and isinstance(actual, list):
+        return actual[:len(result)] == result
+    return actual == result
 
 
 def _score_case(payload, expected):
@@ -87,16 +112,17 @@ def _score_case(payload, expected):
         expected_filter_parameters = {
             key: value
             for key, value in expected_parameters.items()
-            if not (actual_operation == "consultar_resumo" and key == "metrica")
+            if key not in LIST_SIZE_PARAMETERS
+            and not (actual_operation == "consultar_resumo" and key == "metrica")
         }
         parameters_match = all(
             actual_parameters.get(key) == value
             for key, value in expected_filter_parameters.items()
         )
         correct_tool = operations == [expected["operation"]]
-        correct_result = payload.get("resultado") == expected["result"]
+        correct_result = _covers_expected_result(payload.get("resultado"), expected)
         answer_present = bool(payload.get("resposta"))
-        source_correct = payload.get("fonte") == SOURCE
+        source_correct = payload.get("fonte") in SOURCES
         passed = (
             payload.get("status") == "respondida"
             and correct_tool
@@ -113,25 +139,28 @@ def _score_case(payload, expected):
             "answer_present": answer_present,
             "source_correct": source_correct,
             "correct_refusal": None,
+            "correct_clarification": None,
             "actual_operations": operations,
             "actual_filters": actual_parameters,
             "expected_filters": expected_filter_parameters,
         }
 
-    correct_refusal = (
-        payload.get("status") == "recusada"
-        and payload.get("motivo") == expected["reason"]
+    status = expected.get("status", "recusada")
+    abstained = (
+        payload.get("status") == status
+        and payload.get("motivo") == expected.get("reason")
         and payload.get("resultado") is None
         and payload.get("consulta") is None
     )
     return {
-        "passed": correct_refusal and payload.get("fonte") == SOURCE,
+        "passed": abstained and payload.get("fonte") == SOURCE,
         "correct_tool": None,
         "correct_filters": None,
         "correct_result": None,
         "answer_present": bool(payload.get("resposta")),
         "source_correct": payload.get("fonte") == SOURCE,
-        "correct_refusal": correct_refusal,
+        "correct_refusal": abstained if status == "recusada" else None,
+        "correct_clarification": abstained if status == "esclarecimento" else None,
         "actual_operations": [],
         "actual_filters": None,
         "expected_filters": None,
@@ -171,6 +200,7 @@ def evaluate(base_url, delay_seconds=13, timeout=45, cases=None):
             "metrics": {key: score[key] for key in (
                 "correct_tool", "correct_filters", "correct_result",
                 "answer_present", "source_correct", "correct_refusal",
+                "correct_clarification",
             )},
         })
         if index + 1 < len(selected_cases) and delay_seconds > 0:
@@ -184,7 +214,7 @@ def evaluate(base_url, delay_seconds=13, timeout=45, cases=None):
         return round(sum(values) / len(values), 4) if values else None
 
     supported_results = [item for item in results if item["expected_supported"]]
-    refusal_results = [item for item in results if not item["expected_supported"]]
+    unsupported_results = [item for item in results if not item["expected_supported"]]
     return {
         "passed": passed,
         "total": len(results),
@@ -198,7 +228,8 @@ def evaluate(base_url, delay_seconds=13, timeout=45, cases=None):
         "structured_result_accuracy": accuracy("correct_result", supported_results),
         "answer_presence_rate": accuracy("answer_present", results),
         "source_accuracy": accuracy("source_correct", results),
-        "refusal_accuracy": accuracy("correct_refusal", refusal_results),
+        "refusal_accuracy": accuracy("correct_refusal", unsupported_results),
+        "clarification_accuracy": accuracy("correct_clarification", unsupported_results),
         "cases": results,
     }
 

@@ -1,12 +1,13 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from evaluate_analyst import _matches, evaluate
+from evaluate_analyst import SOURCE, _matches, evaluate, source_for_backend
 
 
 class EvaluateAnalystTests(unittest.TestCase):
@@ -53,6 +54,102 @@ class EvaluateAnalystTests(unittest.TestCase):
             "consulta": None,
             "fonte": "Dados PRF pré-processados do painel (2017–2024).",
         }, expected))
+
+    def test_ranked_list_may_have_more_rows_than_the_reference(self):
+        expected = {
+            "supported": True,
+            "operation": "listar_causas",
+            "parameters": {"uf": "PR", "limite": 1},
+            "result": [{"causa": "A", "acidentes": 9}],
+        }
+        response = {
+            "status": "respondida",
+            "resposta": "A causa mais registrada foi A.",
+            "fonte": SOURCE,
+            "resultado": [{"causa": "A", "acidentes": 9}, {"causa": "B", "acidentes": 4}],
+            "consulta": {
+                "operacao": "listar_causas",
+                "filtros": {"ano": None, "uf": "PR", "limite": 5},
+            },
+        }
+        self.assertTrue(_matches(response, expected))
+        reversed_rows = {**response, "resultado": response["resultado"][::-1]}
+        self.assertFalse(_matches(reversed_rows, expected))
+        other_state = {**response, "consulta": {
+            "operacao": "listar_causas",
+            "filtros": {"ano": None, "uf": "SC", "limite": 5},
+        }}
+        self.assertFalse(_matches(other_state, expected))
+
+    def test_detailed_query_requires_every_filter_and_a_known_source(self):
+        expected = {
+            "supported": True,
+            "operation": "analisar_registros",
+            "parameters": {
+                "ano": 2023,
+                "filtros": {"fase_dia": "Plena Noite"},
+                "agrupar_por": "uf",
+                "limite": 1,
+            },
+            "result": [{"valor": "MG", "acidentes": 7}],
+        }
+        filters = {
+            "ano": 2023,
+            "uf": None,
+            "filtros": {"fase_dia": "Plena Noite"},
+            "data_inicio": None,
+            "data_fim": None,
+            "km_min": None,
+            "km_max": None,
+            "agrupar_por": "uf",
+            "metrica": "acidentes",
+            "limite": 10,
+        }
+        response = {
+            "status": "respondida",
+            "resposta": "MG teve 7 acidentes.",
+            "fonte": source_for_backend("Cloudflare D1"),
+            "resultado": [{"valor": "MG", "acidentes": 7}],
+            "consulta": {"operacao": "analisar_registros", "filtros": filters},
+        }
+        self.assertTrue(_matches(response, expected))
+        self.assertFalse(_matches({**response, "fonte": "Outra fonte"}, expected))
+        for changed in ({"km_min": 10}, {"filtros": {}}, {"uf": "MG"}):
+            with self.subTest(changed=changed):
+                query = {"operacao": "analisar_registros", "filtros": {**filters, **changed}}
+                self.assertFalse(_matches({**response, "consulta": query}, expected))
+
+    def test_clarification_case_is_not_a_refusal(self):
+        expected = {"supported": False, "status": "esclarecimento"}
+        response = {
+            "status": "esclarecimento",
+            "resposta": "Qual critério você quer usar?",
+            "consulta": None,
+            "resultado": None,
+            "fonte": SOURCE,
+        }
+        self.assertTrue(_matches(response, expected))
+        self.assertFalse(_matches({**response, "status": "recusada"}, expected))
+
+        with patch("evaluate_analyst._request", return_value=(200, response)):
+            report = evaluate("https://example.test", delay_seconds=0, cases=[
+                {"id": "vaga", "question": "Qual a pior BR?", "expected": expected},
+            ])
+        self.assertEqual(report["clarification_accuracy"], 1.0)
+        self.assertIsNone(report["refusal_accuracy"])
+
+    def test_answer_that_is_not_json_counts_as_a_failure(self):
+        with patch("evaluate_analyst.urlopen") as opened:
+            opened.return_value.__enter__.return_value = SimpleNamespace(
+                status=200, read=lambda: b"<!doctype html>"
+            )
+            report = evaluate("https://example.test", delay_seconds=0, cases=[{
+                "id": "html",
+                "question": "Quantos acidentes?",
+                "expected": {"supported": False, "reason": "previsao_futura"},
+            }])
+        self.assertEqual(report["passed"], 0)
+        self.assertEqual(report["cases"][0]["error"], "O endpoint não retornou JSON.")
 
     def test_evaluation_reports_accuracy_and_tool_choice(self):
         cases = [{
