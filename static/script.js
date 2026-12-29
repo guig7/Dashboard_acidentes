@@ -1,7 +1,11 @@
 // ─── CHART.JS GLOBAL DEFAULTS ────────────────────────────────────────────────
-Chart.defaults.color = '#6b7280';
-Chart.defaults.font.family = "'Space Mono', monospace";
-Chart.defaults.font.size = 11;
+// Sem a biblioteca (CDN fora do ar), só os gráficos falham; o resto do painel continua.
+if (typeof Chart !== 'undefined') {
+    Chart.defaults.color = '#6b7280';
+    Chart.defaults.locale = 'pt-BR';
+    Chart.defaults.font.family = "'Space Mono', monospace";
+    Chart.defaults.font.size = 11;
+}
 
 const colors = {
     accent:          '#00c8ff',
@@ -13,11 +17,6 @@ const colors = {
     tooltipBg:       'rgba(6, 12, 24, 0.95)',
 };
 
-let chartEvolucao      = null;
-let chartMortos        = null;
-let chartHeatmap       = null;
-let chartRanking       = null;
-let chartCausas        = null;
 let map                = null;
 let mobileMapDraggingEnabled = false;
 let accidentPointsLayer = null;
@@ -33,9 +32,11 @@ let roadGeometries      = new Map();
 let roadAccidents       = new Map();
 let availableRoads      = new Set();
 let mapLoadSequence     = 0;
+let dashboardLoadSequence = 0;
 let filterReloadTimer   = null;
 let renderedMapFilterState = null;
 let analystEnabled = false;
+let analystBusy = false;
 let comparisonLoadSequence = 0;
 let comparisonReloadTimer = null;
 const ANALYST_SUGGESTION_GROUPS = [
@@ -61,10 +62,15 @@ const ANALYST_SUGGESTION_GROUPS = [
         'Quais condições meteorológicas tiveram mais acidentes registrados em 2022?',
     ],
 ];
-let distributionPage = 1;
-let distributionLoadSequence = 0;
-let recordsPage = 1;
-let recordsLoadSequence = 0;
+const distributionPager = { page: 1, total: 0, sequence: 0 };
+const recordsPager = { page: 1, total: 0, sequence: 0 };
+const valueAnimations = new Map();
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const ANALYST_STATUS_MESSAGES = {
+    respondida: ['ready', 'Análise concluída. Confira as consultas, os dados e a fonte abaixo.'],
+    esclarecimento: ['clarification', 'Preciso de um critério para continuar a análise.'],
+    recusada: ['clarification', 'Os dados do painel não respondem a essa pergunta. Veja o motivo abaixo.'],
+};
 const RECORD_FIELD_LABELS = {
     id: 'ID',
     data_inversa: 'Data',
@@ -114,8 +120,74 @@ function getUrlComFiltros(basePath, filters = null) {
     return qs ? `${basePath}?${qs}` : basePath;
 }
 
+// O navegador descreve falhas de rede em inglês; aqui elas viram mensagens para a pessoa.
+async function fetchJson(url, { timeoutMs = 20000, ...options } = {}) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let response = null;
+    let payload = null;
+    try {
+        response = await fetch(url, { ...options, signal: controller.signal });
+        payload = await response.json();
+    } catch (error) {
+        console.error(`Falha ao carregar ${url}:`, error);
+    } finally {
+        clearTimeout(timeout);
+    }
+    if (response?.ok && payload) return payload;
+    if (typeof payload?.erro === 'string') throw new Error(payload.erro);
+    if (controller.signal.aborted) throw new Error('O servidor demorou para responder. Tente novamente.');
+    throw new Error(response
+        ? 'O servidor não enviou uma resposta válida. Tente novamente.'
+        : 'Não foi possível conectar ao servidor. Verifique a internet e tente novamente.');
+}
+
 // ─── LOAD ALL ─────────────────────────────────────────────────────────────────
+// Nenhum bloco pode mostrar números de outro filtro: uma resposta atrasada é descartada
+// e uma falha limpa o bloco em vez de manter o valor anterior.
+async function carregarBloco(path, ids, draw) {
+    const sequence = dashboardLoadSequence;
+    const elements = ids.map((id) => document.getElementById(id));
+    const setState = (state) => elements.forEach(({ parentElement }) => {
+        parentElement.dataset.load = state;
+        parentElement.setAttribute('aria-busy', String(state === 'loading'));
+    });
+    setState('loading');
+    try {
+        const data = await fetchJson(getUrlComFiltros(path));
+        if (sequence !== dashboardLoadSequence) return;
+        draw(data);
+        setState('ready');
+    } catch (error) {
+        if (sequence !== dashboardLoadSequence) return;
+        console.error(`Painel (${path}):`, error);
+        elements.forEach(limparBloco);
+        setState('error');
+        mostrarAvisoPainel(true);
+    }
+}
+
+function limparBloco(element) {
+    if (element.tagName === 'CANVAS') {
+        if (typeof Chart !== 'undefined') Chart.getChart(element)?.destroy();
+        return;
+    }
+    cancelAnimationFrame(valueAnimations.get(element.id));
+    element.removeAttribute('style');
+    element.textContent = '—';
+}
+
+function mostrarAvisoPainel(visible) {
+    const notice = document.getElementById('dashboard-notice');
+    if (!visible && notice.contains(document.activeElement)) {
+        document.getElementById('filter-ano').focus();
+    }
+    notice.hidden = !visible;
+}
+
 function carregarTudo() {
+    dashboardLoadSequence += 1;
+    mostrarAvisoPainel(false);
     carregarResumo();
     carregarTaxaSeveridade();
     carregarEvolucaoAno();
@@ -223,15 +295,11 @@ async function carregarComparacao() {
     tableBody.replaceChildren(makeComparisonMessageRow('Consultando os dados…'));
 
     try {
-        const [responseA, responseB] = await Promise.all([
-            fetch(`/api/stats_gerais?${paramsA.toString()}`),
-            fetch(`/api/stats_gerais?${paramsB.toString()}`),
+        const [dataA, dataB] = await Promise.all([
+            fetchJson(`/api/stats_gerais?${paramsA.toString()}`),
+            fetchJson(`/api/stats_gerais?${paramsB.toString()}`),
         ]);
-        const [dataA, dataB] = await Promise.all([responseA.json(), responseB.json()]);
         if (sequence !== comparisonLoadSequence) return;
-        if (!responseA.ok || !responseB.ok) {
-            throw new Error(dataA.erro || dataB.erro || 'Não foi possível carregar os indicadores.');
-        }
 
         const metrics = [
             { key: 'total_acidentes', label: 'Acidentes' },
@@ -266,9 +334,10 @@ async function carregarComparacao() {
     } catch (error) {
         if (sequence !== comparisonLoadSequence) return;
         console.error('Comparação de indicadores:', error);
-        status.textContent = error.message || 'Não foi possível carregar a comparação.';
+        status.textContent = error.message;
         status.dataset.state = 'error';
         tableBody.replaceChildren(makeComparisonMessageRow('Não foi possível carregar estes dados.'));
+        mostrarAvisoPainel(true);
     }
 }
 
@@ -287,25 +356,12 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('filter-uf').addEventListener('change', agendarAtualizacaoFiltros);
     document.getElementById('distribution-dimension').addEventListener('change', () => carregarDistribuicao());
     document.getElementById('distribution-metric').addEventListener('change', () => carregarDistribuicao());
-    document.getElementById('distribution-previous').addEventListener('click', () => {
-        if (distributionPage > 1) {
-            distributionPage -= 1;
-            carregarDistribuicao(false);
-        }
-    });
-    document.getElementById('distribution-next').addEventListener('click', () => {
-        distributionPage += 1;
-        carregarDistribuicao(false);
-    });
-    document.getElementById('records-previous').addEventListener('click', () => {
-        if (recordsPage > 1) {
-            recordsPage -= 1;
-            carregarRegistros(false);
-        }
-    });
-    document.getElementById('records-next').addEventListener('click', () => {
-        recordsPage += 1;
-        carregarRegistros(false);
+    ligarPaginacao('distribution', distributionPager, carregarDistribuicao);
+    ligarPaginacao('records', recordsPager, carregarRegistros);
+    document.getElementById('dashboard-retry').addEventListener('click', () => {
+        if (!availableRoads.size) carregarListaRodovias();
+        carregarTudo();
+        carregarComparacao();
     });
     document.getElementById('filter-br').addEventListener('change', carregarMapa);
     document.getElementById('map-drag-toggle').addEventListener('click', () => {
@@ -345,6 +401,11 @@ function sincronizarArrastoMapa() {
 
 // ─── FORMATTERS ───────────────────────────────────────────────────────────────
 const formatNum = (n) => new Intl.NumberFormat('pt-BR').format(n);
+const formatDecimal = (n, digits) => n.toLocaleString('pt-BR', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+});
+const formatAxis = (n) => n >= 1000 ? `${formatNum(n / 1000)}k` : formatNum(n);
 
 function formatRecordValue(value) {
     return value === null || value === undefined || value === '' ? '—' : String(value);
@@ -379,102 +440,109 @@ function appendCell(row, value, className = '') {
     return cell;
 }
 
-async function carregarDistribuicao(resetPage = true) {
-    if (resetPage) distributionPage = 1;
-    const sequence = ++distributionLoadSequence;
+// Os botões usam aria-disabled, e não disabled, para não perder o foco do teclado.
+function ligarPaginacao(prefix, pager, load) {
+    [['previous', -1], ['next', 1]].forEach(([name, step]) => {
+        const button = document.getElementById(`${prefix}-${name}`);
+        button.addEventListener('click', () => {
+            if (button.getAttribute('aria-disabled') !== 'true') load(pager.page + step);
+        });
+    });
+}
+
+function atualizarPaginacao(prefix, { page, total }, loading = false) {
+    [['previous', page <= 1], ['next', page >= total]].forEach(([name, blocked]) => {
+        document.getElementById(`${prefix}-${name}`)
+            .setAttribute('aria-disabled', String(loading || blocked));
+    });
+    document.getElementById(`${prefix}-page-status`).textContent = total
+        ? `Página ${formatNum(page)} de ${formatNum(total)}`
+        : '';
+}
+
+// Sem `targetPage`, é uma busca nova. Com ela, a página atual fica na tela até a outra
+// chegar e continua valendo se a outra falhar.
+async function carregarDistribuicao(targetPage) {
+    const sequence = ++distributionPager.sequence;
+    const isNewSearch = targetPage === undefined;
     const status = document.getElementById('distribution-status');
     const tbody = document.getElementById('distribution-table-body');
-    const previous = document.getElementById('distribution-previous');
-    const next = document.getElementById('distribution-next');
-    const pageStatus = document.getElementById('distribution-page-status');
     const dimension = document.getElementById('distribution-dimension').value;
     const metric = document.getElementById('distribution-metric').value;
     status.textContent = 'Consultando a distribuição...';
     status.dataset.state = 'loading';
-    tbody.innerHTML = '';
-    previous.disabled = true;
-    next.disabled = true;
-    pageStatus.textContent = '';
+    if (isNewSearch) {
+        tbody.replaceChildren();
+        Object.assign(distributionPager, { page: 1, total: 0 });
+    }
+    atualizarPaginacao('distribution', distributionPager, true);
 
     try {
         const url = new URL(getUrlComFiltros('/api/distribuicao'), window.location.origin);
         url.searchParams.set('dimensao', dimension);
         url.searchParams.set('metrica', metric);
-        url.searchParams.set('pagina', String(distributionPage));
+        url.searchParams.set('pagina', String(targetPage ?? 1));
         url.searchParams.set('por_pagina', '25');
-        const response = await fetch(url);
-        const payload = await response.json().catch(() => null);
-        if (!response.ok) {
-            throw new Error(payload && typeof payload.erro === 'string'
-                ? payload.erro : 'Não foi possível carregar a distribuição.');
-        }
-        if (!payload || !Array.isArray(payload.resultado) || !Number.isInteger(payload.total_paginas)) {
+        const payload = await fetchJson(url);
+        if (!Array.isArray(payload.resultado) || !Number.isInteger(payload.total_paginas)) {
             throw new Error('A API retornou uma distribuição inválida.');
         }
-        if (sequence !== distributionLoadSequence) return;
+        if (sequence !== distributionPager.sequence) return;
 
-        payload.resultado.forEach(item => {
+        tbody.replaceChildren(...payload.resultado.map(item => {
             const row = document.createElement('tr');
             appendCell(row, item.valor, 'category-cell');
             ['acidentes', 'mortes', 'feridos', 'feridos_leves', 'feridos_graves',
                 'pessoas', 'ilesos', 'ignorados', 'veiculos'].forEach(field => {
                 appendCell(row, item[field]);
             });
-            tbody.appendChild(row);
-        });
+            return row;
+        }));
+        tbody.closest('.data-table-scroll').scrollTop = 0;
 
-        const totalPages = payload.total_paginas;
+        Object.assign(distributionPager, { page: payload.pagina, total: payload.total_paginas });
         status.textContent = `${formatNum(payload.total_categorias)} categorias · ${formatNum(payload.total_registros)} registros no recorte.`;
         status.dataset.state = 'ready';
-        pageStatus.textContent = totalPages
-            ? `Página ${formatNum(payload.pagina)} de ${formatNum(totalPages)}`
-            : 'Nenhuma categoria disponível';
-        previous.disabled = payload.pagina <= 1;
-        next.disabled = payload.pagina >= totalPages;
     } catch (error) {
-        if (sequence !== distributionLoadSequence) return;
+        if (sequence !== distributionPager.sequence) return;
         console.error('Distribuição dos dados:', error);
-        status.textContent = error.message || 'Não foi possível carregar a distribuição.';
+        status.textContent = isNewSearch
+            ? error.message : `A página ${formatNum(targetPage)} não carregou. ${error.message}`;
         status.dataset.state = 'error';
+        if (isNewSearch) mostrarAvisoPainel(true);
     }
+    atualizarPaginacao('distribution', distributionPager);
 }
 
-async function carregarRegistros(resetPage = true) {
-    if (resetPage) recordsPage = 1;
-    const sequence = ++recordsLoadSequence;
+async function carregarRegistros(targetPage) {
+    const sequence = ++recordsPager.sequence;
+    const isNewSearch = targetPage === undefined;
     const status = document.getElementById('records-status');
     const tbody = document.getElementById('records-table-body');
-    const previous = document.getElementById('records-previous');
-    const next = document.getElementById('records-next');
-    const pageStatus = document.getElementById('records-page-status');
     status.textContent = 'Consultando os registros...';
     status.dataset.state = 'loading';
-    tbody.innerHTML = '';
-    previous.disabled = true;
-    next.disabled = true;
-    pageStatus.textContent = '';
+    if (isNewSearch) {
+        tbody.replaceChildren();
+        Object.assign(recordsPager, { page: 1, total: 0 });
+    }
+    atualizarPaginacao('records', recordsPager, true);
 
     try {
         const url = new URL(getUrlComFiltros('/api/registros'), window.location.origin);
-        url.searchParams.set('pagina', String(recordsPage));
+        url.searchParams.set('pagina', String(targetPage ?? 1));
         url.searchParams.set('por_pagina', '50');
-        const response = await fetch(url);
-        const payload = await response.json().catch(() => null);
-        if (!response.ok) {
-            throw new Error(payload && typeof payload.erro === 'string'
-                ? payload.erro : 'Não foi possível carregar os registros.');
-        }
-        if (!payload || !Array.isArray(payload.registros) || !Number.isInteger(payload.total_paginas)) {
+        const payload = await fetchJson(url);
+        if (!Array.isArray(payload.registros) || !Number.isInteger(payload.total_paginas)) {
             throw new Error('A API retornou registros em formato inválido.');
         }
-        if (sequence !== recordsLoadSequence) return;
+        if (sequence !== recordsPager.sequence) return;
 
         const visibleFields = [
             'data_inversa', 'horario', 'uf', 'br', 'municipio',
             'condicao_metereologica', 'causa_acidente', 'tipo_acidente',
             'classificacao_acidente', 'mortos', 'feridos'
         ];
-        payload.registros.forEach(record => {
+        tbody.replaceChildren(...payload.registros.map(record => {
             const row = document.createElement('tr');
             visibleFields.forEach(field => appendCell(
                 row,
@@ -499,23 +567,22 @@ async function carregarRegistros(resetPage = true) {
             details.append(summary, fields);
             detailsCell.appendChild(details);
             row.appendChild(detailsCell);
-            tbody.appendChild(row);
-        });
+            return row;
+        }));
+        tbody.closest('.data-table-scroll').scrollTop = 0;
 
-        const totalPages = payload.total_paginas;
+        Object.assign(recordsPager, { page: payload.pagina, total: payload.total_paginas });
         status.textContent = `${formatNum(payload.registros.length)} registros nesta página · ${formatNum(payload.total_registros)} no recorte.`;
         status.dataset.state = 'ready';
-        pageStatus.textContent = totalPages
-            ? `Página ${formatNum(payload.pagina)} de ${formatNum(totalPages)}`
-            : 'Nenhum registro disponível';
-        previous.disabled = payload.pagina <= 1;
-        next.disabled = payload.pagina >= totalPages;
     } catch (error) {
-        if (sequence !== recordsLoadSequence) return;
+        if (sequence !== recordsPager.sequence) return;
         console.error('Registros completos:', error);
-        status.textContent = error.message || 'Não foi possível carregar os registros.';
+        status.textContent = isNewSearch
+            ? error.message : `A página ${formatNum(targetPage)} não carregou. ${error.message}`;
         status.dataset.state = 'error';
+        if (isNewSearch) mostrarAvisoPainel(true);
     }
+    atualizarPaginacao('records', recordsPager);
 }
 
 async function carregarStatusAnalista() {
@@ -532,9 +599,8 @@ async function carregarStatusAnalista() {
     form.addEventListener('submit', enviarPerguntaAnalista);
 
     try {
-        const response = await fetch('/api/analista/status');
-        const payload = await response.json();
-        if (!response.ok || typeof payload.habilitado !== 'boolean') {
+        const payload = await fetchJson('/api/analista/status');
+        if (typeof payload.habilitado !== 'boolean') {
             throw new Error('Resposta inválida ao verificar a disponibilidade.');
         }
         if (!payload.habilitado) {
@@ -582,7 +648,7 @@ function carregarSugestoesAnalista() {
         button.textContent = prompt;
         button.disabled = !analystEnabled;
         button.addEventListener('click', () => {
-            if (!analystEnabled) return;
+            if (!analystEnabled || analystBusy) return;
             question.value = prompt;
             question.dispatchEvent(new Event('input', { bubbles: true }));
             form.requestSubmit();
@@ -596,41 +662,39 @@ function definirSugestoesAnalistaHabilitadas(enabled) {
         .forEach((button) => { button.disabled = !enabled; });
 }
 
+// readOnly e aria-disabled mantêm o foco onde a pessoa estava; disabled o jogaria para o início.
+function definirAnalistaOcupado(busy) {
+    analystBusy = busy;
+    document.getElementById('analyst-question').readOnly = busy;
+    document.querySelectorAll('#analyst-submit, #analyst-suggestions-list .analyst-suggestion')
+        .forEach((button) => button.setAttribute('aria-disabled', String(busy)));
+}
+
 async function enviarPerguntaAnalista(event) {
     event.preventDefault();
     const question = document.getElementById('analyst-question');
-    const submit = document.getElementById('analyst-submit');
     const status = document.getElementById('analyst-status');
     const answer = document.getElementById('analyst-answer');
     const resultData = document.getElementById('analyst-result-data');
     const responseContainer = document.getElementById('analyst-response');
-    if (!analystEnabled || !question || !submit || !status || !answer || !resultData || !responseContainer) return;
+    if (!analystEnabled || analystBusy || !question || !status || !answer || !resultData || !responseContainer) return;
 
     const pergunta = question.value.trim();
     if (!pergunta) return;
 
-    submit.disabled = true;
-    question.disabled = true;
-    definirSugestoesAnalistaHabilitadas(false);
+    definirAnalistaOcupado(true);
     responseContainer.hidden = true;
     status.textContent = 'Analisando a pergunta e consultando os dados...';
     status.dataset.state = 'loading';
 
     try {
-        const response = await fetch('/api/analista/perguntar', {
+        const payload = await fetchJson('/api/analista/perguntar', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ pergunta }),
+            timeoutMs: 120000,
         });
-        const payload = await response.json().catch(() => null);
-        if (!response.ok) {
-            throw new Error(
-                payload && typeof payload.erro === 'string'
-                    ? payload.erro
-                    : 'Não foi possível concluir a consulta.'
-            );
-        }
-        if (!payload || typeof payload.resposta !== 'string' || typeof payload.fonte !== 'string') {
+        if (typeof payload.resposta !== 'string' || typeof payload.fonte !== 'string') {
             throw new Error('A API retornou uma resposta inválida.');
         }
 
@@ -639,22 +703,16 @@ async function enviarPerguntaAnalista(event) {
             ? { consultas: payload.consultas, fonte: payload.fonte }
             : { consulta: payload.consulta, resultado: payload.resultado, fonte: payload.fonte };
         resultData.textContent = JSON.stringify(evidence, null, 2);
+        resultData.closest('details').hidden = !(payload.consultas?.length || payload.consulta);
         responseContainer.hidden = false;
-        if (payload.status === 'esclarecimento') {
-            status.textContent = 'Preciso de um critério para continuar a análise.';
-            status.dataset.state = 'clarification';
-        } else {
-            status.textContent = 'Análise concluída. Confira as consultas, os dados e a fonte abaixo.';
-            status.dataset.state = 'ready';
-        }
+        [status.dataset.state, status.textContent] = ANALYST_STATUS_MESSAGES[payload.status]
+            ?? ANALYST_STATUS_MESSAGES.respondida;
     } catch (error) {
         console.error('Falha ao consultar o analista de dados:', error);
-        status.textContent = error.message || 'Não foi possível concluir a consulta.';
+        status.textContent = error.message;
         status.dataset.state = 'error';
     } finally {
-        question.disabled = false;
-        submit.disabled = false;
-        definirSugestoesAnalistaHabilitadas(analystEnabled);
+        definirAnalistaOcupado(false);
     }
 }
 
@@ -663,7 +721,7 @@ function chartOptions(overrides = {}) {
     return {
         responsive: true,
         maintainAspectRatio: false,
-        animation: { duration: 600, easing: 'easeOutQuart' },
+        animation: reducedMotion.matches ? false : { duration: 600, easing: 'easeOutQuart' },
         plugins: {
             legend: { display: false },
             tooltip: {
@@ -693,7 +751,8 @@ function chartOptions(overrides = {}) {
                 grid: { color: colors.gridLines, drawBorder: false },
                 ticks: {
                     font: { family: "'Space Mono', monospace", size: 10 },
-                    callback: (v) => v >= 1000 ? (v / 1000).toFixed(0) + 'k' : v
+                    precision: 0,
+                    callback: formatAxis
                 }
             }
         },
@@ -701,50 +760,49 @@ function chartOptions(overrides = {}) {
     };
 }
 
-// ─── KPI ──────────────────────────────────────────────────────────────────────
-async function carregarTaxaSeveridade() {
-    try {
-        const res  = await fetch(getUrlComFiltros('/api/taxa_severidade'));
-        const data = await res.json();
-        if (!Object.keys(data).length) return;
+function desenharGrafico(id, config) {
+    if (typeof Chart === 'undefined') throw new Error('A biblioteca de gráficos não carregou.');
+    const canvas = document.getElementById(id);
+    Chart.getChart(canvas)?.destroy();
+    return new Chart(canvas, config);
+}
 
-        document.getElementById('kpi_severidade').textContent = data.taxa_atual.toFixed(2) + '%';
+// ─── KPI ──────────────────────────────────────────────────────────────────────
+function carregarTaxaSeveridade() {
+    return carregarBloco('/api/taxa_severidade', ['kpi_severidade', 'kpi_comparativo'], (data) => {
+        document.getElementById('kpi_severidade').textContent = `${formatDecimal(data.taxa_atual, 2)}%`;
 
         const comp = document.getElementById('kpi_comparativo');
         if (data.taxa_anterior > 0) {
             const up   = data.variacao >= 0;
-            comp.textContent       = `${up ? '▲' : '▼'} ${Math.abs(data.variacao).toFixed(2)}%  ${up ? 'Piora vs ano ant.' : 'Melhora vs ano ant.'}`;
+            comp.textContent       = `${up ? '▲' : '▼'} ${formatDecimal(Math.abs(data.variacao), 2)} p.p.  ${up ? 'Piora vs ano ant.' : 'Melhora vs ano ant.'}`;
             comp.style.color       = up ? colors.hazard : colors.positive;
             comp.style.borderColor = up ? 'rgba(255,64,64,0.3)' : 'rgba(0,255,135,0.3)';
         } else {
             comp.textContent = 'Sem comparativo disponível';
+            comp.removeAttribute('style');
         }
-    } catch(e) { console.error('Taxa severidade:', e); }
+    });
 }
 
-async function carregarResumo() {
-    try {
-        const res  = await fetch(getUrlComFiltros('/api/stats_gerais'));
-        const data = await res.json();
-        animateValue('total_acidentes', 0, data.total_acidentes, 1400);
-        animateValue('total_mortos',    0, data.total_mortos,    1400);
-        animateValue('total_feridos',   0, data.total_feridos,   1400);
-    } catch(e) { console.error('Resumo:', e); }
+function carregarResumo() {
+    return carregarBloco('/api/stats_gerais', ['total_acidentes', 'total_mortos', 'total_feridos'], (data) => {
+        animateValue('total_acidentes', data.total_acidentes, 1400);
+        animateValue('total_mortos',    data.total_mortos,    1400);
+        animateValue('total_feridos',   data.total_feridos,   1400);
+    });
 }
 
 // ─── EVOLUÇÃO ACIDENTES ───────────────────────────────────────────────────────
-async function carregarEvolucaoAno() {
-    try {
-        const res  = await fetch(getUrlComFiltros('/api/acidentes_por_ano'));
-        const data = await res.json();
+function carregarEvolucaoAno() {
+    return carregarBloco('/api/acidentes_por_ano', ['evolucaoAcidentes'], (data) => {
         const ctx  = document.getElementById('evolucaoAcidentes').getContext('2d');
 
         const grad = ctx.createLinearGradient(0, 0, 0, 320);
         grad.addColorStop(0, 'rgba(0, 200, 255, 0.35)');
         grad.addColorStop(1, 'rgba(0, 200, 255, 0.00)');
 
-        if (chartEvolucao) chartEvolucao.destroy();
-        chartEvolucao = new Chart(ctx, {
+        desenharGrafico('evolucaoAcidentes', {
             type: 'line',
             data: {
                 labels: data.labels,
@@ -765,22 +823,19 @@ async function carregarEvolucaoAno() {
             },
             options: chartOptions()
         });
-    } catch(e) { console.error('Evolução:', e); }
+    });
 }
 
 // ─── MORTOS POR ANO ───────────────────────────────────────────────────────────
-async function carregarMortosAno() {
-    try {
-        const res  = await fetch(getUrlComFiltros('/api/mortos_por_ano'));
-        const data = await res.json();
+function carregarMortosAno() {
+    return carregarBloco('/api/mortos_por_ano', ['evolucaoMortos'], (data) => {
         const ctx  = document.getElementById('evolucaoMortos').getContext('2d');
 
         const grad = ctx.createLinearGradient(0, 0, 0, 300);
         grad.addColorStop(0, 'rgba(255, 64, 64, 0.8)');
         grad.addColorStop(1, 'rgba(255, 64, 64, 0.15)');
 
-        if (chartMortos) chartMortos.destroy();
-        chartMortos = new Chart(ctx, {
+        desenharGrafico('evolucaoMortos', {
             type: 'bar',
             data: {
                 labels: data.labels,
@@ -795,21 +850,13 @@ async function carregarMortosAno() {
             },
             options: chartOptions()
         });
-    } catch(e) { console.error('Mortos:', e); }
+    });
 }
 
 // ─── HEATMAP HORÁRIOS ─────────────────────────────────────────────────────────
-async function carregarHeatmapHorarios() {
-    try {
-        const res  = await fetch(getUrlComFiltros('/api/heatmap_horarios'));
-        const data = await res.json();
-        if (!data.labels) return;
-
-        const canvas = document.getElementById('heatmapHorarios');
-        if (!canvas) return;
-        if (chartHeatmap) chartHeatmap.destroy();
-
-        chartHeatmap = new Chart(canvas.getContext('2d'), {
+function carregarHeatmapHorarios() {
+    return carregarBloco('/api/heatmap_horarios', ['heatmapHorarios'], (data) => {
+        desenharGrafico('heatmapHorarios', {
             type: 'bar',
             data: {
                 labels: data.labels,
@@ -843,7 +890,7 @@ async function carregarHeatmapHorarios() {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                animation: { duration: 600 },
+                animation: reducedMotion.matches ? false : { duration: 600 },
                 interaction: { mode: 'index', intersect: false },
                 plugins: {
                     legend: {
@@ -861,32 +908,30 @@ async function carregarHeatmapHorarios() {
                     }
                 },
                 scales: {
-                    y:  { type: 'linear', position: 'left',  grid: { color: colors.gridLines }, ticks: { color: colors.accent,  font: { size: 9 }, callback: v => v >= 1000 ? v/1000+'k' : v } },
-                    y1: { type: 'linear', position: 'right', grid: { drawOnChartArea: false },  ticks: { color: colors.hazard,  font: { size: 9 }, callback: v => v + '%' } },
+                    y:  { type: 'linear', position: 'left',  grid: { color: colors.gridLines }, ticks: { color: colors.accent,  font: { size: 9 }, precision: 0, callback: formatAxis } },
+                    y1: { type: 'linear', position: 'right', grid: { drawOnChartArea: false },  ticks: { color: colors.hazard,  font: { size: 9 }, callback: v => `${formatNum(v)}%` } },
                     x:  { grid: { color: colors.gridLines }, ticks: { font: { size: 9 } } }
                 }
             }
         });
-    } catch(e) { console.error('Heatmap:', e); }
+    });
 }
 
 // ─── RANKING ESTADOS ──────────────────────────────────────────────────────────
-async function carregarRankingEstados() {
-    try {
-        const res  = await fetch(getUrlComFiltros('/api/ranking_estados'));
-        const data = await res.json();
-        if (!data.labels?.length) return;
-
+function carregarRankingEstados() {
+    return carregarBloco('/api/ranking_estados', ['rankingEstados'], (data) => {
+        // Com uma UF filtrada há uma única barra; a altura do ranking completo a esticaria.
+        document.getElementById('rankingEstados').parentElement
+            .classList.toggle('single-bar', data.labels.length === 1);
         const bgColors     = data.taxa_severidade.map(t => t > 15 ? 'rgba(255,64,64,0.7)' : t > 12 ? 'rgba(255,107,53,0.65)' : 'rgba(0,200,255,0.55)');
         const borderColors = data.taxa_severidade.map(t => t > 15 ? colors.hazard : t > 12 ? colors.warning : colors.accent);
 
-        if (chartRanking) chartRanking.destroy();
-        chartRanking = new Chart(document.getElementById('rankingEstados').getContext('2d'), {
+        desenharGrafico('rankingEstados', {
             type: 'bar',
             data: {
                 labels: data.labels,
                 datasets: [{
-                    label: 'Taxa Severidade (%)',
+                    label: `Taxa Severidade (%)${data.labels.length > 1 ? ` · ${data.labels.length} maiores` : ''}`,
                     data: data.taxa_severidade,
                     backgroundColor: bgColors,
                     borderColor: borderColors,
@@ -900,42 +945,46 @@ async function carregarRankingEstados() {
                     tooltip: {
                         callbacks: {
                             label: function(ctx) {
-                                return `  Taxa Severidade: ${ctx.parsed.x.toFixed(2)}%`;
+                                return `  Taxa Severidade: ${formatDecimal(ctx.parsed.x, 2)}%`;
                             }
                         }
                     }
                 },
                 scales: {
-                    x: { beginAtZero: true, max: 25, grid: { color: colors.gridLines }, ticks: { font: { family: "'Space Mono', monospace", size: 10 }, callback: v => v + '%' } },
+                    x: { beginAtZero: true, suggestedMax: 25, grid: { color: colors.gridLines }, ticks: { font: { family: "'Space Mono', monospace", size: 10 }, callback: v => v + '%' } },
                     y: { grid: { color: colors.gridLines }, ticks: { font: { family: "'Space Mono', monospace", size: 10 } } }
                 }
             }
         });
-    } catch(e) { console.error('Ranking:', e); }
+    });
 }
 
 // ─── TOP CAUSAS ───────────────────────────────────────────────────────────────
-async function carregarTopCausas() {
-    try {
-        const res  = await fetch(getUrlComFiltros('/api/causas'));
-        const data = await res.json();
-        if (!data.labels?.length) return;
-
-        const tbody = document.getElementById('causasTabelaBody');
-        tbody.innerHTML = data.labels.map((causa, i) => {
+function carregarTopCausas() {
+    return carregarBloco('/api/causas', ['causasTabelaBody'], (data) => {
+        document.getElementById('causasTabelaBody').replaceChildren(...data.labels.map((causa, i) => {
             const sev = data.taxa_severidade[i];
             const cor = sev > 5 ? colors.hazard : sev > 3 ? colors.warning : colors.accent;
-            return `
-                <div class="causas-tabela-row">
-                    <span class="causa-nome" title="${causa}">${causa}</span>
-                    <span>${formatNum(data.data[i])}</span>
-                    <span style="color: ${colors.hazard}">${formatNum(data.mortos[i])}</span>
-                    <span style="color: ${cor}; font-weight: 700">${sev.toFixed(1)}%</span>
-                </div>
-            `;
-        }).join('');
-
-    } catch(e) { console.error('Top causas:', e); }
+            const row = document.createElement('div');
+            row.className = 'causas-tabela-row';
+            const cells = [
+                [causa],
+                [formatNum(data.data[i])],
+                [formatNum(data.mortos[i]), colors.hazard],
+                [`${formatDecimal(sev, 1)}%`, cor],
+            ].map(([text, color = '']) => {
+                const cell = document.createElement('span');
+                cell.textContent = text;
+                cell.style.color = color;
+                return cell;
+            });
+            cells[0].className = 'causa-nome';
+            cells[0].title = causa;
+            cells[3].style.fontWeight = '700';
+            row.append(...cells);
+            return row;
+        }));
+    });
 }
 
 // ─── MAPA COM TRAJETOS OFICIAIS E ACIDENTES ──────────────────────────────────
@@ -1001,7 +1050,7 @@ async function carregarMapa() {
             window.brazilStates = states;
         } else {
             const [mapRows, geometry, boundary, states] = await Promise.all([
-                fetchJsonComTimeout(getUrlComFiltros('/api/mapa', filters)),
+                fetchJson(getUrlComFiltros('/api/mapa', filters)),
                 carregarJsonEmCache(roadGeometries, 'all', '/data/roads/all.geojson').catch(() => null),
                 carregarJsonEmCache(roadGeometries, 'brazil', '/data/roads/brazil.geojson').catch(() => null),
                 carregarJsonEmCache(roadGeometries, 'states', '/data/roads/states.geojson').catch(() => null)
@@ -1183,7 +1232,7 @@ function ajustarEnquadramentoMapa(uf) {
 
 async function carregarJsonEmCache(cache, br, url) {
     if (!cache.has(br)) {
-        cache.set(br, fetchJsonComTimeout(url, 30000));
+        cache.set(br, fetchJson(url, { timeoutMs: 30000 }));
     }
     const pending = cache.get(br);
     try {
@@ -1191,18 +1240,6 @@ async function carregarJsonEmCache(cache, br, url) {
     } catch (error) {
         if (cache.get(br) === pending) cache.delete(br);
         throw error;
-    }
-}
-
-async function fetchJsonComTimeout(url, timeoutMs = 20000) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-        const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) throw new Error(`Falha ao carregar ${url} (${response.status})`);
-        return await response.json();
-    } finally {
-        clearTimeout(timeout);
     }
 }
 
@@ -1318,15 +1355,20 @@ function mostrarGeometriaRodovia(collection, br, uf) {
 }
 
 // ─── ANIMATE VALUE ────────────────────────────────────────────────────────────
-function animateValue(id, start, end, duration) {
-    const obj = document.getElementById(id);
-    if (!obj || start === end) return;
-    const stepAmount = Math.ceil(Math.abs(end - start) / (duration / 16));
-    let current = start;
-    const timer = setInterval(() => {
-        current += stepAmount;
-        if (current >= end) { current = end; clearInterval(timer); }
-        obj.innerHTML = formatNum(current);
-    }, 16);
+function animateValue(id, end, duration) {
+    const element = document.getElementById(id);
+    cancelAnimationFrame(valueAnimations.get(id));
+    if (reducedMotion.matches) {
+        element.textContent = formatNum(end);
+        return;
+    }
+    let startedAt;
+    const step = (now) => {
+        startedAt ??= now;
+        const progress = Math.min(1, (now - startedAt) / duration);
+        element.textContent = formatNum(Math.round(end * progress));
+        if (progress < 1) valueAnimations.set(id, requestAnimationFrame(step));
+    };
+    valueAnimations.set(id, requestAnimationFrame(step));
 }
 
