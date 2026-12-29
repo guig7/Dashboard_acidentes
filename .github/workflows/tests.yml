@@ -16,7 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          # A mesma versão que o compatibility_date de wrangler.jsonc seleciona para o Worker.
+          python-version: "3.14"
           cache: pip
       - name: Install test dependencies
         run: python -m pip install Flask pandas
