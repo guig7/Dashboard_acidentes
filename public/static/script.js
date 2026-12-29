@@ -20,8 +20,8 @@ const colors = {
 let map                = null;
 let mobileMapDraggingEnabled = false;
 let accidentPointsLayer = null;
-let accidentPointsRenderer = null;
 let accidentHeatLayer = null;
+let accidentHeatPoints = [];
 let accidentMode = 'points';
 let roadLayer           = null;
 let roadGlowLayer       = null;
@@ -405,6 +405,7 @@ const formatDecimal = (n, digits) => n.toLocaleString('pt-BR', {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
 });
+const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 const formatAxis = (n) => n >= 1000 ? `${formatNum(n / 1000)}k` : formatNum(n);
 
 function formatRecordValue(value) {
@@ -989,22 +990,20 @@ function carregarTopCausas() {
 
 // ─── MAPA COM TRAJETOS OFICIAIS E ACIDENTES ──────────────────────────────────
 async function carregarListaRodovias() {
+    const select = document.getElementById('filter-br');
     try {
-        const [manifestResponse, accidentsResponse] = await Promise.all([
-            fetch('/data/roads/manifest.json'),
-            fetch('/data/roads/accident_manifest.json')
+        const [segments, accidents] = await Promise.all([
+            fetchJson('/data/roads/manifest.json'),
+            fetchJson('/data/roads/accident_manifest.json')
         ]);
-        if (!manifestResponse.ok || !accidentsResponse.ok) throw new Error('Arquivos das rodovias ainda não foram gerados.');
-        const [segments, accidents] = await Promise.all([manifestResponse.json(), accidentsResponse.json()]);
         availableRoads = new Set(accidents.map(String));
-        const select = document.getElementById('filter-br');
-        select.innerHTML = '<option value="">Escolha uma BR</option>' + segments
+        select.replaceChildren(new Option('Escolha uma BR', ''), ...segments
             .filter(route => availableRoads.has(String(route.br)))
-            .map(route => `<option value="${route.br}">BR-${route.br}</option>`).join('');
-        document.getElementById('map-status').textContent = `${availableRoads.size} rodovias com acidentes disponíveis. Clique em uma linha ou escolha uma BR.`;
+            .map(route => new Option(`BR-${route.br}`, route.br)));
     } catch (error) {
-        document.getElementById('map-status').textContent = 'Os dados dos trajetos não estão disponíveis. Gere os dados atualizados para habilitar a seleção por BR.';
         console.error('Rodovias:', error);
+        select.replaceChildren(new Option('Rodovias indisponíveis', ''));
+        mostrarAvisoPainel(true);
     }
 }
 
@@ -1021,7 +1020,7 @@ async function carregarMapa() {
         || renderedMapFilterState.br !== filters.br;
     status.textContent = 'Atualizando o mapa com os filtros selecionados…';
     if (accidentPointsLayer) accidentPointsLayer.clearLayers();
-    if (accidentHeatLayer) accidentHeatLayer.setLatLngs([]);
+    atualizarMapaCalor([]);
     if (roadFilterChanged) {
         if (roadLayer && map?.hasLayer(roadLayer)) map.removeLayer(roadLayer);
         if (roadGlowLayer && map?.hasLayer(roadGlowLayer)) map.removeLayer(roadGlowLayer);
@@ -1030,11 +1029,13 @@ async function carregarMapa() {
     }
 
     try {
+        if (typeof L === 'undefined') throw new Error('A biblioteca do mapa não carregou.');
         const selectedBr = filters.br;
-        let registros;
+        let registros, geometry, boundary, states;
 
         if (selectedBr) {
-            const [geometry, rows, boundary, states] = await Promise.all([
+            let rows;
+            [geometry, rows, boundary, states] = await Promise.all([
                 carregarJsonEmCache(roadGeometries, 'all', '/data/roads/all.geojson'),
                 carregarJsonEmCache(roadAccidents, selectedBr, `/data/roads/accidents/br_${selectedBr}.json`),
                 carregarJsonEmCache(roadGeometries, 'brazil', '/data/roads/brazil.geojson'),
@@ -1044,26 +1045,23 @@ async function carregarMapa() {
             if (!Array.isArray(rows)) throw new Error(`Os dados de acidentes da BR-${selectedBr} estão em formato inválido.`);
             registros = rows.filter(row => (!filters.ano || String(row[11]) === filters.ano) && (!filters.uf || row[2] === filters.uf))
                 .map(row => ({ latitude: row[0], longitude: row[1], uf: row[2], municipio: row[3], data: row[4], horario: row[5], causa_acidente: row[6], classificacao_acidente: row[7], mortos: row[8], feridos: row[9], km: row[10], ano: row[11] }));
-            status.textContent = `BR-${selectedBr}: ${formatNum(registros.length)} acidentes no recorte atual${registros.length > MAX_ROAD_ACCIDENT_POINTS ? ` (amostra de até ${formatNum(MAX_ROAD_ACCIDENT_POINTS)} pontos exibidos)` : ''}. O filtro BR afeta o mapa.`;
-            window.selectedRoadGeometry = { geometry, br: selectedBr };
-            window.brazilBoundary = boundary;
-            window.brazilStates = states;
+            status.textContent = `BR-${selectedBr}: ${formatNum(registros.length)} acidentes no recorte atual${registros.length > MAX_ROAD_ACCIDENT_POINTS ? ` (amostra de até ${formatNum(MAX_ROAD_ACCIDENT_POINTS)} pontos exibidos)` : ''}. O seletor de BR vale só para o mapa.`;
         } else {
-            const [mapRows, geometry, boundary, states] = await Promise.all([
+            let stats;
+            [registros, stats, geometry, boundary, states] = await Promise.all([
                 fetchJson(getUrlComFiltros('/api/mapa', filters)),
+                fetchJson(getUrlComFiltros('/api/stats_gerais', filters)).catch(() => null),
                 carregarJsonEmCache(roadGeometries, 'all', '/data/roads/all.geojson').catch(() => null),
                 carregarJsonEmCache(roadGeometries, 'brazil', '/data/roads/brazil.geojson').catch(() => null),
                 carregarJsonEmCache(roadGeometries, 'states', '/data/roads/states.geojson').catch(() => null)
             ]);
-            registros = mapRows;
             if (!Array.isArray(registros)) throw new Error('A resposta da API do mapa está em formato inválido.');
             if (sequence !== mapLoadSequence) return;
-            status.textContent = filters.uf
-                ? `Mapa filtrado para ${filters.uf}${filters.ano ? ` · ${filters.ano}` : ''}. Clique em uma BR ou escolha uma rodovia no seletor.`
-                : `Mapa filtrado${filters.ano ? ` para ${filters.ano}` : ''}. Clique em uma BR ou escolha uma rodovia no seletor.`;
-            window.selectedRoadGeometry = geometry ? { geometry, br: '' } : null;
-            window.brazilBoundary = boundary;
-            window.brazilStates = states;
+            const scope = [filters.uf, filters.ano].filter(Boolean).join(' · ');
+            const total = stats?.total_acidentes;
+            status.textContent = `${scope ? `Mapa filtrado para ${scope}` : 'Mapa geral'}: `
+                + `${formatNum(registros.length)}${total ? ` de ${formatNum(total)}` : ''} acidentes exibidos`
+                + `${registros.length < total ? ' (amostra)' : ''}. Clique em uma BR ou escolha uma rodovia no seletor.`;
         }
 
         if (!map) {
@@ -1074,24 +1072,21 @@ async function carregarMapa() {
                 attributionControl: true,
                 maxBounds: brazilPanBounds,
                 maxBoundsViscosity: 0.95,
-                minZoom: 3
+                minZoom: 3,
+                // Todas as camadas dividem um canvas: com um por camada, o de cima recebia
+                // os cliques e as rodovias e UFs embaixo dele nunca respondiam.
+                renderer: L.canvas({ pane: 'vectorPane', padding: 0.5, tolerance: 4 })
             });
             sincronizarArrastoMapa();
 
-            [
-                ['countryPane', 400], ['statePane', 410], ['roadGlowPane', 420],
-                ['roadPane', 430], ['accidentPane', 440]
-            ].forEach(([name, zIndex]) => {
-                map.createPane(name);
-                map.getPane(name).style.zIndex = String(zIndex);
-            });
-            map.getPane('overlayPane').style.zIndex = '425';
+            // O mapa de calor fica no overlayPane, por cima, sem capturar o mouse.
+            map.createPane('vectorPane').style.zIndex = '390';
+            map.getPane('overlayPane').style.pointerEvents = 'none';
 
             map.attributionControl.setPrefix('');
             map.attributionControl.addAttribution('Limites: IBGE · Rodovias: DNIT/Infra S.A. · Ocorrências: PRF');
 
             accidentPointsLayer = L.layerGroup();
-            accidentPointsRenderer = L.canvas({ pane: 'accidentPane', padding: 0.5 });
             accidentHeatLayer = L.heatLayer ? L.heatLayer([], {
                 radius: 14,
                 blur: 8,
@@ -1115,25 +1110,15 @@ async function carregarMapa() {
                 map.invalidateSize();
                 sincronizarArrastoMapa();
             });
-        } else {
-            accidentPointsLayer.clearLayers();
-            if (accidentHeatLayer) accidentHeatLayer.setLatLngs([]);
         }
 
-        if (window.brazilBoundary && window.brazilStates) mostrarMapaBrasil(window.brazilBoundary, window.brazilStates);
-
-        if (window.selectedRoadGeometry) {
-            mostrarGeometriaRodovia(window.selectedRoadGeometry.geometry, selectedBr, filters.uf);
-        } else if (roadLayer) {
-            map.removeLayer(roadLayer);
-            roadLayer = null;
-            if (roadGlowLayer) map.removeLayer(roadGlowLayer);
-            roadGlowLayer = null;
+        // Trocar só o ano não muda rodovias nem enquadramento: o zoom da pessoa é mantido.
+        if (boundary && states) mostrarMapaBrasil(boundary, states);
+        if (geometry && (roadFilterChanged || !roadLayer)) {
+            mostrarGeometriaRodovia(geometry, selectedBr, filters.uf);
         }
-
-        if (sequence !== mapLoadSequence) return;
+        if (roadFilterChanged && !selectedBr) ajustarEnquadramentoMapa(filters.uf);
         renderedMapFilterState = { uf: filters.uf, br: filters.br };
-        if (!selectedBr) ajustarEnquadramentoMapa(filters.uf);
         const fullCount = registros.length;
         if (fullCount > MAX_ROAD_ACCIDENT_POINTS) {
             // Stable sampling keeps the map responsive while retaining broad geographic coverage.
@@ -1141,75 +1126,85 @@ async function carregarMapa() {
             registros = registros.filter((_, index) => index % stride === 0).slice(0, MAX_ROAD_ACCIDENT_POINTS);
         }
 
-        const popupStyle = `
-            font-family:'Space Mono',monospace;
-            background:#060d1a;
-            color:#e8eaf2;
-            border:1px solid rgba(0,200,255,0.2);
-            border-radius:10px;
-            padding:0;
-            min-width:220px;
-        `;
-
         const heatPoints = [];
         registros.forEach(r => {
-            const mortosCor  = r.mortos > 0  ? '#ff4040' : '#6b7280';
-            const feridosCor = r.feridos > 0 ? '#FF6B35' : '#6b7280';
-
-            const popup = L.popup({ maxWidth: 280, className: 'custom-popup' }).setContent(`
-                <div style="${popupStyle}">
-                    <div style="background:rgba(0,200,255,0.08);padding:10px 14px;border-bottom:1px solid rgba(0,200,255,0.1);border-radius:10px 10px 0 0;">
-                        <div style="font-size:0.7rem;color:#6b7280;letter-spacing:1px;text-transform:uppercase;">${selectedBr ? `BR-${selectedBr} · KM ${r.km ?? '—'}` : 'Município'}</div>
-                        <div style="font-size:0.95rem;font-weight:700;color:#e8eaf2;margin-top:2px;">${r.municipio} / ${r.uf}</div>
-                    </div>
-                    <div style="padding:10px 14px;display:flex;flex-direction:column;gap:6px;">
-                        <div style="font-size:0.68rem;color:#6b7280;">
-                            <span style="color:#a0a0b0;">📅</span> ${formatRecordDate(r.data)} às ${r.horario || '—'}
-                        </div>
-                        <div style="font-size:0.7rem;color:#a0a0b0;line-height:1.4;">
-                            <span style="color:#6b7280;">Causa:</span><br>
-                            <span style="color:#e8eaf2;">${r.causa_acidente}</span>
-                        </div>
-                        <div style="font-size:0.68rem;color:#a0a0b0;">
-                            <span style="color:#6b7280;">Classificação:</span>
-                            <span style="color:#e8eaf2;">${r.classificacao_acidente}</span>
-                        </div>
-                        <div style="display:flex;gap:12px;margin-top:4px;">
-                            <div style="font-size:0.75rem;font-weight:700;color:${mortosCor};">
-                                ☠ ${r.mortos} morto${r.mortos !== 1 ? 's' : ''}
-                            </div>
-                            <div style="font-size:0.75rem;font-weight:700;color:${feridosCor};">
-                                🤕 ${r.feridos} ferido${r.feridos !== 1 ? 's' : ''}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            `);
-
             const hasDeaths = Number(r.mortos) > 0;
             heatPoints.push([r.latitude, r.longitude, hasDeaths ? 0.55 : 0.32]);
             const point = L.circleMarker([r.latitude, r.longitude], {
-                renderer: accidentPointsRenderer,
                 radius: calcularRaioPonto(hasDeaths),
                 color: '#f8fafc',
                 weight: 1,
                 opacity: 0.95,
                 fillColor: hasDeaths ? '#ff3b4f' : '#00e5ff',
                 fillOpacity: 1
-            }).bindPopup(popup);
+            }).bindPopup(() => montarPopupAcidente(r, selectedBr), { maxWidth: 280, className: 'custom-popup' });
             point.hasDeaths = hasDeaths;
             accidentPointsLayer.addLayer(point);
         });
-        if (accidentHeatLayer) accidentHeatLayer.setLatLngs(heatPoints);
+        atualizarMapaCalor(heatPoints);
         setAccidentMode(accidentMode);
 
     } catch(e) {
         if (sequence !== mapLoadSequence) return;
         if (accidentPointsLayer) accidentPointsLayer.clearLayers();
-        if (accidentHeatLayer) accidentHeatLayer.setLatLngs([]);
-        status.textContent = 'Não foi possível atualizar o mapa. Tente alterar o filtro novamente.';
+        atualizarMapaCalor([]);
+        status.textContent = typeof L === 'undefined'
+            ? 'A biblioteca do mapa não carregou. Recarregue a página para tentar de novo.'
+            : 'Não foi possível atualizar o mapa. Tente novamente ou altere o filtro.';
         console.error('Mapa:', e);
+        mostrarAvisoPainel(true);
     }
+}
+
+// Montado só quando a pessoa abre um ponto; são até 5.000 pontos no mapa.
+function montarPopupAcidente(r, br) {
+    const mortosCor  = r.mortos > 0  ? '#ff4040' : '#6b7280';
+    const feridosCor = r.feridos > 0 ? '#FF6B35' : '#6b7280';
+    const popupStyle = `
+        font-family:'Space Mono',monospace;
+        background:#060d1a;
+        color:#e8eaf2;
+        border:1px solid rgba(0,200,255,0.2);
+        border-radius:10px;
+        padding:0;
+        min-width:220px;
+    `;
+    return `
+        <div style="${popupStyle}">
+            <div style="background:rgba(0,200,255,0.08);padding:10px 14px;border-bottom:1px solid rgba(0,200,255,0.1);border-radius:10px 10px 0 0;">
+                <div style="font-size:0.7rem;color:#6b7280;letter-spacing:1px;text-transform:uppercase;">${br ? `BR-${br} · KM ${typeof r.km === 'number' ? formatNum(r.km) : '—'}` : 'Município'}</div>
+                <div style="font-size:0.95rem;font-weight:700;color:#e8eaf2;margin-top:2px;">${escapeHtml(r.municipio)} / ${escapeHtml(r.uf)}</div>
+            </div>
+            <div style="padding:10px 14px;display:flex;flex-direction:column;gap:6px;">
+                <div style="font-size:0.68rem;color:#6b7280;">
+                    <span style="color:#a0a0b0;">📅</span> ${escapeHtml(formatRecordDate(r.data))} às ${escapeHtml(r.horario || '—')}
+                </div>
+                <div style="font-size:0.7rem;color:#a0a0b0;line-height:1.4;">
+                    <span style="color:#6b7280;">Causa:</span><br>
+                    <span style="color:#e8eaf2;">${escapeHtml(r.causa_acidente)}</span>
+                </div>
+                <div style="font-size:0.68rem;color:#a0a0b0;">
+                    <span style="color:#6b7280;">Classificação:</span>
+                    <span style="color:#e8eaf2;">${escapeHtml(r.classificacao_acidente)}</span>
+                </div>
+                <div style="display:flex;gap:12px;margin-top:4px;">
+                    <div style="font-size:0.75rem;font-weight:700;color:${mortosCor};">
+                        ☠ ${escapeHtml(r.mortos)} morto${r.mortos !== 1 ? 's' : ''}
+                    </div>
+                    <div style="font-size:0.75rem;font-weight:700;color:${feridosCor};">
+                        🤕 ${escapeHtml(r.feridos)} ferido${r.feridos !== 1 ? 's' : ''}
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+// leaflet.heat falha se receber pontos depois de sair do mapa; eles ficam guardados
+// e são aplicados quando o modo Calor volta.
+function atualizarMapaCalor(points) {
+    accidentHeatPoints = points;
+    if (accidentHeatLayer && map?.hasLayer(accidentHeatLayer)) accidentHeatLayer.setLatLngs(points);
 }
 
 function ajustarEnquadramentoMapa(uf) {
@@ -1271,12 +1266,12 @@ function setAccidentMode(mode) {
     if (accidentHeatLayer && map.hasLayer(accidentHeatLayer) !== showHeat) {
         showHeat ? map.addLayer(accidentHeatLayer) : map.removeLayer(accidentHeatLayer);
     }
+    if (showHeat) atualizarMapaCalor(accidentHeatPoints);
 }
 
 function mostrarMapaBrasil(country, states) {
     if (countryLayer || !map) return;
     countryLayer = L.geoJSON(country, {
-        pane: 'countryPane',
         style: { color: '#00d7f5', weight: 2, opacity: 0.9, fillColor: '#0a1728', fillOpacity: 1 },
         interactive: false
     }).addTo(map);
@@ -1289,7 +1284,6 @@ function mostrarMapaBrasil(country, states) {
         '51': 'Mato Grosso', '52': 'Goiás', '53': 'Distrito Federal'
     };
     stateLayer = L.geoJSON(states, {
-        pane: 'statePane',
         style: feature => {
             const id = Number(feature.id ?? feature.properties?.id ?? feature.properties?.codarea ?? 0);
             return {
@@ -1307,6 +1301,12 @@ function mostrarMapaBrasil(country, states) {
             layer.bindTooltip(name, { sticky: true, className: 'map-state-tooltip' });
         }
     }).addTo(map);
+    stateLayer.bringToBack();
+    countryLayer.bringToBack();
+    // A UF só mostra o nome; o cursor de clique fica para rodovias e acidentes.
+    stateLayer.on('mouseover mouseout', ({ type }) => {
+        map.getContainer().classList.toggle('over-state', type === 'mouseover');
+    });
 }
 
 function mostrarGeometriaRodovia(collection, br, uf) {
@@ -1316,8 +1316,6 @@ function mostrarGeometriaRodovia(collection, br, uf) {
 
     if (br) {
         roadGlowLayer = L.geoJSON(collection, {
-            pane: 'roadGlowPane',
-            renderer: L.canvas({ pane: 'roadGlowPane', padding: 0.5 }),
             filter: visibleRoute,
             interactive: false,
             style: { color: '#00b8ff', weight: 8, opacity: 0.14 }
@@ -1327,15 +1325,14 @@ function mostrarGeometriaRodovia(collection, br, uf) {
     }
 
     roadLayer = L.geoJSON(collection, {
-        pane: 'roadPane',
-        renderer: L.canvas({ pane: 'roadPane', padding: 0.5 }),
         filter: visibleRoute,
         style: br
             ? { color: '#00e5ff', weight: 3.5, opacity: 0.92 }
             : { color: '#00a9c7', weight: 1.8, opacity: 0.58 },
         onEachFeature: (feature, layer) => {
             const featureBr = String(feature.properties.br);
-            layer.bindTooltip(`BR-${featureBr}${feature.properties.uf ? ` · ${feature.properties.uf}` : ''}`);
+            layer.bindTooltip(`BR-${featureBr}${feature.properties.uf ? ` · ${feature.properties.uf}` : ''}`,
+                { sticky: true, className: 'map-state-tooltip' });
             layer.on('click', () => {
                 const select = document.getElementById('filter-br');
                 if (!availableRoads.has(featureBr)) {

@@ -35,8 +35,54 @@ class FakeElement {
     setAttribute(name, value) { this.attributes[name] = String(value); }
 }
 
+// Dublê do Leaflet: registra camadas, canvas criados e mudanças de enquadramento.
+function fakeLeaflet() {
+    const calls = { canvas: 0, fitBounds: 0, geoJSON: 0 };
+    class Layer {
+        layers = [];
+        wasOnMap = false;
+        addLayer(layer) { this.layers.push(layer); }
+        addTo(target) { target.addLayer(this); return this; }
+        bindPopup(content) { this.popup = content; return this; }
+        bringToBack() {}
+        clearLayers() { this.layers = []; }
+        eachLayer(callback) { this.layers.forEach(callback); }
+        getBounds() { return { isValid: () => true }; }
+        on() {}
+        setLatLngs(points) {
+            // leaflet.heat usa o mapa ao redesenhar, mesmo depois de sair dele.
+            if (this.wasOnMap && !map.hasLayer(this)) throw new TypeError("reading '_animating'");
+            this.points = points;
+        }
+    }
+    const onMap = new Set();
+    const map = {
+        addLayer(layer) { layer.wasOnMap = true; onMap.add(layer); },
+        attributionControl: { addAttribution() {}, setPrefix() {} },
+        createPane: () => ({ style: {} }),
+        dragging: { disable() {}, enable() {} },
+        fitBounds() { calls.fitBounds += 1; },
+        getPane: () => ({ style: {} }),
+        getZoom: () => 4,
+        hasLayer: (layer) => onMap.has(layer),
+        on() {},
+        removeLayer(layer) { onMap.delete(layer); },
+    };
+    const L = {
+        canvas() { calls.canvas += 1; return {}; },
+        circleMarker: () => new Layer(),
+        geoJSON() { calls.geoJSON += 1; return new Layer(); },
+        heatLayer: () => new Layer(),
+        latLngBounds: () => ({ extend() {}, isValid: () => false }),
+        layerGroup: () => new Layer(),
+        map: () => map,
+        popup: () => ({ setContent: (content) => content }),
+    };
+    return { L, calls };
+}
+
 // Página mínima: cada teste responde às requisições na ordem que quiser.
-function loadScript({ withChart = true } = {}) {
+function loadScript({ withChart = true, L } = {}) {
     const elements = new Map();
     const frames = new Map();
     const charts = new Map();
@@ -55,6 +101,7 @@ function loadScript({ withChart = true } = {}) {
     const context = vm.createContext({
         AbortController, URL, URLSearchParams,
         ...(withChart ? { Chart } : {}),
+        ...(L ? { L } : {}),
         cancelAnimationFrame: (id) => frames.delete(id),
         clearTimeout() {},
         console: { error() {} },
@@ -72,11 +119,13 @@ function loadScript({ withChart = true } = {}) {
             frames.set(++lastFrame, callback);
             return lastFrame;
         },
+        navigator: { maxTouchPoints: 0 },
         setTimeout() {},
         location: { origin: 'https://painel.test' },
         matchMedia: () => ({ matches: false }),
     });
     context.window = context;
+    context.addEventListener = () => {};
     vm.runInContext(SOURCE, context);
 
     const settle = () => new Promise(setImmediate);
@@ -92,6 +141,13 @@ function loadScript({ withChart = true } = {}) {
         run: (code) => vm.runInContext(code, context),
         async answer(part, payload, status = 200) {
             take(part).resolve({ ok: status < 400, status, json: async () => payload });
+            await settle();
+        },
+        async answerAll(payloads) {
+            requests.splice(0).forEach(({ url, resolve }) => {
+                const part = Object.keys(payloads).find((key) => url.includes(key));
+                resolve({ ok: true, status: 200, json: async () => payloads[part] });
+            });
             await settle();
         },
         async disconnect(part) {
@@ -138,7 +194,7 @@ test('uma resposta atrasada de outro filtro é descartada', async () => {
 });
 
 test('uma falha apaga os números do filtro anterior e oferece nova tentativa', async () => {
-    const page = loadScript();
+    const page = loadScript(fakeLeaflet());
     const yearly = { labels: [2017, 2018], data: [10, 20] };
     page.element('dashboard-notice').hidden = true;
     page.context.carregarTudo();
@@ -232,6 +288,68 @@ test('a variação da severidade é informada em pontos percentuais', async () =
     page.context.carregarTudo();
     await page.answer('/api/taxa_severidade', { taxa_atual: 7.97, taxa_anterior: 0, variacao: 0 });
     assert.deepEqual(Object.keys(page.element('kpi_comparativo').style), []);
+});
+
+const accident = {
+    latitude: -20, longitude: -44, uf: 'MG', municipio: 'BETIM', data: '2023-03-08', horario: '10:00',
+    causa_acidente: 'Chuva', classificacao_acidente: 'Com Vítimas Fatais', mortos: 1, feridos: 0,
+};
+const mapData = {
+    '/api/mapa': [accident, accident],
+    '/api/stats_gerais': stats(8376),
+    'all.geojson': { features: [] },
+    'brazil.geojson': { features: [] },
+    'states.geojson': { features: [] },
+};
+
+async function updateMap(page, filters = {}) {
+    page.element('filter-ano').value = filters.ano ?? '';
+    page.element('filter-uf').value = filters.uf ?? '';
+    const update = page.context.carregarMapa();
+    await page.answerAll(mapData);
+    await update;
+    return page.element('map-status').textContent;
+}
+
+test('o mapa continua atualizando depois de usar e sair do modo Calor', async () => {
+    const page = loadScript(fakeLeaflet());
+    await updateMap(page);
+    page.context.setAccidentMode('heat');
+    page.context.setAccidentMode('points');
+    assert.match(await updateMap(page, { ano: '2022' }), /^Mapa filtrado para 2022/);
+    page.context.setAccidentMode('heat');
+    assert.equal(page.run('accidentHeatLayer.points.length'), 2);
+});
+
+test('trocar o filtro não acumula canvas nem desfaz o zoom ao mudar só o ano', async () => {
+    const { L, calls } = fakeLeaflet();
+    const page = loadScript({ L });
+    await updateMap(page);
+    await updateMap(page, { uf: 'MG' });
+    await updateMap(page, { uf: 'SP' });
+    assert.equal(calls.canvas, 1);
+    const before = { ...calls };
+    await updateMap(page, { uf: 'SP', ano: '2023' });
+    assert.deepEqual(calls, before);
+    await updateMap(page, { ano: '2023' });
+    assert.ok(calls.fitBounds > before.fitBounds);
+});
+
+test('o status do mapa informa a amostra e o total do recorte', async () => {
+    const page = loadScript(fakeLeaflet());
+    assert.match(
+        await updateMap(page, { uf: 'MG', ano: '2020' }),
+        /^Mapa filtrado para MG · 2020: 2 de 8\.376 acidentes exibidos \(amostra\)\./,
+    );
+});
+
+test('o popup escapa os textos da base e mostra o km com vírgula', () => {
+    const { montarPopupAcidente } = loadScript().context;
+    const popup = montarPopupAcidente({ ...accident, municipio: '<img src=x>', km: 7.5 }, '116');
+    assert.ok(!popup.includes('<img'));
+    assert.match(popup, /BR-116 · KM 7,5</);
+    assert.match(popup, /08\/03\/2023 às 10:00/);
+    assert.match(montarPopupAcidente({ ...accident, km: null }, '116'), /KM —/);
 });
 
 test('datas da origem têm o mês antes do dia', () => {
