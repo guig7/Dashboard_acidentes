@@ -1,13 +1,14 @@
 // ─── CHART.JS GLOBAL DEFAULTS ────────────────────────────────────────────────
 // Sem a biblioteca (CDN fora do ar), só os gráficos falham; o resto do painel continua.
 if (typeof Chart !== 'undefined') {
-    Chart.defaults.color = '#6b7280';
+    Chart.defaults.color = '#858d9c';
     Chart.defaults.locale = 'pt-BR';
     Chart.defaults.font.family = "'Space Mono', monospace";
     Chart.defaults.font.size = 11;
 }
 
 const colors = {
+    muted:           '#858d9c',
     accent:          '#00c8ff',
     accentSecondary: '#0066cc',
     hazard:          '#ff4040',
@@ -170,6 +171,7 @@ async function carregarBloco(path, ids, draw) {
 function limparBloco(element) {
     if (element.tagName === 'CANVAS') {
         if (typeof Chart !== 'undefined') Chart.getChart(element)?.destroy();
+        element.setAttribute('aria-label', 'Gráfico sem dados: não foi possível carregar.');
         return;
     }
     cancelAnimationFrame(valueAnimations.get(element.id));
@@ -312,8 +314,9 @@ async function carregarComparacao() {
             const delta = valueB - valueA;
             const row = document.createElement('tr');
             [label, valueA.toLocaleString('pt-BR'), valueB.toLocaleString('pt-BR')]
-                .forEach((value) => {
-                    const cell = document.createElement('td');
+                .forEach((value, column) => {
+                    const cell = document.createElement(column ? 'td' : 'th');
+                    if (!column) cell.scope = 'row';
                     cell.textContent = value;
                     row.append(cell);
                 });
@@ -495,7 +498,7 @@ async function carregarDistribuicao(targetPage) {
             appendCell(row, item.valor, 'category-cell');
             ['acidentes', 'mortes', 'feridos', 'feridos_leves', 'feridos_graves',
                 'pessoas', 'ilesos', 'ignorados', 'veiculos'].forEach(field => {
-                appendCell(row, item[field]);
+                appendCell(row, formatNum(item[field]));
             });
             return row;
         }));
@@ -768,6 +771,12 @@ function desenharGrafico(id, config) {
     return new Chart(canvas, config);
 }
 
+// O leitor de tela não enxerga o canvas; o rótulo leva os mesmos valores do gráfico.
+function descreverGrafico(id, title, labels, describeValue) {
+    const values = labels.map((label, index) => `${label}: ${describeValue(index)}`);
+    document.getElementById(id).setAttribute('aria-label', `${title}. ${values.join('; ')}.`);
+}
+
 // ─── KPI ──────────────────────────────────────────────────────────────────────
 function carregarTaxaSeveridade() {
     return carregarBloco('/api/taxa_severidade', ['kpi_severidade', 'kpi_comparativo'], (data) => {
@@ -803,6 +812,7 @@ function carregarEvolucaoAno() {
         grad.addColorStop(0, 'rgba(0, 200, 255, 0.35)');
         grad.addColorStop(1, 'rgba(0, 200, 255, 0.00)');
 
+        descreverGrafico('evolucaoAcidentes', 'Acidentes por ano', data.labels, (i) => formatNum(data.data[i]));
         desenharGrafico('evolucaoAcidentes', {
             type: 'line',
             data: {
@@ -836,6 +846,7 @@ function carregarMortosAno() {
         grad.addColorStop(0, 'rgba(255, 64, 64, 0.8)');
         grad.addColorStop(1, 'rgba(255, 64, 64, 0.15)');
 
+        descreverGrafico('evolucaoMortos', 'Mortos por ano', data.labels, (i) => formatNum(data.data[i]));
         desenharGrafico('evolucaoMortos', {
             type: 'bar',
             data: {
@@ -857,6 +868,8 @@ function carregarMortosAno() {
 // ─── HEATMAP HORÁRIOS ─────────────────────────────────────────────────────────
 function carregarHeatmapHorarios() {
     return carregarBloco('/api/heatmap_horarios', ['heatmapHorarios'], (data) => {
+        descreverGrafico('heatmapHorarios', 'Acidentes e severidade por hora do dia', data.labels,
+            (i) => `${formatNum(data.acidentes[i])}, severidade ${formatDecimal(data.severidade[i], 2)}%`);
         desenharGrafico('heatmapHorarios', {
             type: 'bar',
             data: {
@@ -896,7 +909,7 @@ function carregarHeatmapHorarios() {
                 plugins: {
                     legend: {
                         display: true,
-                        labels: { font: { family: "'Space Mono', monospace", size: 9 }, color: '#6b7280', boxWidth: 10, padding: 16 }
+                        labels: { font: { family: "'Space Mono', monospace", size: 9 }, color: colors.muted, boxWidth: 10, padding: 16 }
                     },
                     tooltip: {
                         backgroundColor: colors.tooltipBg,
@@ -927,6 +940,8 @@ function carregarRankingEstados() {
         const bgColors     = data.taxa_severidade.map(t => t > 15 ? 'rgba(255,64,64,0.7)' : t > 12 ? 'rgba(255,107,53,0.65)' : 'rgba(0,200,255,0.55)');
         const borderColors = data.taxa_severidade.map(t => t > 15 ? colors.hazard : t > 12 ? colors.warning : colors.accent);
 
+        descreverGrafico('rankingEstados', 'Taxa de severidade por UF', data.labels,
+            (i) => `${formatDecimal(data.taxa_severidade[i], 2)}%`);
         desenharGrafico('rankingEstados', {
             type: 'bar',
             data: {
@@ -968,13 +983,15 @@ function carregarTopCausas() {
             const cor = sev > 5 ? colors.hazard : sev > 3 ? colors.warning : colors.accent;
             const row = document.createElement('div');
             row.className = 'causas-tabela-row';
+            row.setAttribute('role', 'row');
             const cells = [
                 [causa],
                 [formatNum(data.data[i])],
                 [formatNum(data.mortos[i]), colors.hazard],
                 [`${formatDecimal(sev, 1)}%`, cor],
-            ].map(([text, color = '']) => {
+            ].map(([text, color = ''], column) => {
                 const cell = document.createElement('span');
+                cell.setAttribute('role', column ? 'cell' : 'rowheader');
                 cell.textContent = text;
                 cell.style.color = color;
                 return cell;
@@ -1068,7 +1085,7 @@ async function carregarMapa() {
             const brazilBounds = L.latLngBounds([-34.0, -74.0], [5.4, -34.7]);
             const brazilPanBounds = L.latLngBounds([-36.0, -76.0], [7.5, -32.0]);
             map = L.map('mapContainer', {
-                zoomControl: true,
+                zoomControl: false,
                 attributionControl: true,
                 maxBounds: brazilPanBounds,
                 maxBoundsViscosity: 0.95,
@@ -1078,6 +1095,9 @@ async function carregarMapa() {
                 renderer: L.canvas({ pane: 'vectorPane', padding: 0.5, tolerance: 4 })
             });
             sincronizarArrastoMapa();
+            L.control.zoom({ zoomInTitle: 'Aproximar', zoomOutTitle: 'Afastar' }).addTo(map);
+            map.on('popupopen', ({ popup }) => popup.getElement()
+                .querySelector('.leaflet-popup-close-button')?.setAttribute('aria-label', 'Fechar'));
 
             // O mapa de calor fica no overlayPane, por cima, sem capturar o mouse.
             map.createPane('vectorPane').style.zIndex = '390';
@@ -1158,8 +1178,8 @@ async function carregarMapa() {
 
 // Montado só quando a pessoa abre um ponto; são até 5.000 pontos no mapa.
 function montarPopupAcidente(r, br) {
-    const mortosCor  = r.mortos > 0  ? '#ff4040' : '#6b7280';
-    const feridosCor = r.feridos > 0 ? '#FF6B35' : '#6b7280';
+    const mortosCor  = r.mortos > 0  ? '#ff4040' : colors.muted;
+    const feridosCor = r.feridos > 0 ? '#FF6B35' : colors.muted;
     const popupStyle = `
         font-family:'Space Mono',monospace;
         background:#060d1a;
@@ -1172,19 +1192,19 @@ function montarPopupAcidente(r, br) {
     return `
         <div style="${popupStyle}">
             <div style="background:rgba(0,200,255,0.08);padding:10px 14px;border-bottom:1px solid rgba(0,200,255,0.1);border-radius:10px 10px 0 0;">
-                <div style="font-size:0.7rem;color:#6b7280;letter-spacing:1px;text-transform:uppercase;">${br ? `BR-${br} · KM ${typeof r.km === 'number' ? formatNum(r.km) : '—'}` : 'Município'}</div>
+                <div style="font-size:0.7rem;color:${colors.muted};letter-spacing:1px;text-transform:uppercase;">${br ? `BR-${br} · KM ${typeof r.km === 'number' ? formatNum(r.km) : '—'}` : 'Município'}</div>
                 <div style="font-size:0.95rem;font-weight:700;color:#e8eaf2;margin-top:2px;">${escapeHtml(r.municipio)} / ${escapeHtml(r.uf)}</div>
             </div>
             <div style="padding:10px 14px;display:flex;flex-direction:column;gap:6px;">
-                <div style="font-size:0.68rem;color:#6b7280;">
+                <div style="font-size:0.68rem;color:${colors.muted};">
                     <span style="color:#a0a0b0;">📅</span> ${escapeHtml(formatRecordDate(r.data))} às ${escapeHtml(r.horario || '—')}
                 </div>
                 <div style="font-size:0.7rem;color:#a0a0b0;line-height:1.4;">
-                    <span style="color:#6b7280;">Causa:</span><br>
+                    <span style="color:${colors.muted};">Causa:</span><br>
                     <span style="color:#e8eaf2;">${escapeHtml(r.causa_acidente)}</span>
                 </div>
                 <div style="font-size:0.68rem;color:#a0a0b0;">
-                    <span style="color:#6b7280;">Classificação:</span>
+                    <span style="color:${colors.muted};">Classificação:</span>
                     <span style="color:#e8eaf2;">${escapeHtml(r.classificacao_acidente)}</span>
                 </div>
                 <div style="display:flex;gap:12px;margin-top:4px;">

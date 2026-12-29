@@ -11,12 +11,12 @@ const vm = require('node:vm');
 const SOURCE = fs.readFileSync(path.join(__dirname, '..', '..', 'static', 'script.js'), 'utf8');
 
 class FakeElement {
-    constructor(id = '') {
+    constructor(id = '', tag) {
         Object.assign(this, {
             id, value: '', textContent: '', hidden: false, disabled: false, readOnly: false,
             attributes: {}, children: [], dataset: {}, listeners: {}, style: {},
         });
-        this.tagName = /evolucao|heatmap|ranking/.test(id) ? 'CANVAS' : 'DIV';
+        this.tagName = tag?.toUpperCase() ?? (/evolucao|heatmap|ranking/.test(id) ? 'CANVAS' : 'DIV');
         this.classList = { toggle() {} };
     }
 
@@ -71,6 +71,7 @@ function fakeLeaflet() {
     const L = {
         canvas() { calls.canvas += 1; return {}; },
         circleMarker: () => new Layer(),
+        control: { zoom: () => new Layer() },
         geoJSON() { calls.geoJSON += 1; return new Layer(); },
         heatLayer: () => new Layer(),
         latLngBounds: () => ({ extend() {}, isValid: () => false }),
@@ -107,7 +108,7 @@ function loadScript({ withChart = true, L } = {}) {
         console: { error() {} },
         document: {
             addEventListener() {},
-            createElement: () => new FakeElement(),
+            createElement: (tag) => new FakeElement('', tag),
             getElementById: element,
             querySelector: () => null,
             querySelectorAll: () => [],
@@ -288,6 +289,38 @@ test('a variação da severidade é informada em pontos percentuais', async () =
     page.context.carregarTudo();
     await page.answer('/api/taxa_severidade', { taxa_atual: 7.97, taxa_anterior: 0, variacao: 0 });
     assert.deepEqual(Object.keys(page.element('kpi_comparativo').style), []);
+});
+
+test('os gráficos descrevem os valores para o leitor de tela', async () => {
+    const page = loadScript(fakeLeaflet());
+    const label = (id) => page.element(id).getAttribute('aria-label');
+    page.context.carregarTudo();
+    await page.answer('/api/acidentes_por_ano', { labels: [2017, 2018], data: [89567, 69333] });
+    await page.answer('/api/ranking_estados', { labels: ['MA', 'PA'], taxa_severidade: [19.35, 16.4] });
+    assert.equal(label('evolucaoAcidentes'), 'Acidentes por ano. 2017: 89.567; 2018: 69.333.');
+    assert.equal(label('rankingEstados'), 'Taxa de severidade por UF. MA: 19,35%; PA: 16,40%.');
+    page.context.carregarTudo();
+    await page.answer('/api/acidentes_por_ano', { erro: 'Falha' }, 503);
+    assert.match(label('evolucaoAcidentes'), /sem dados/);
+});
+
+test('a comparação identifica cada linha e as tabelas usam separador de milhar', async () => {
+    const page = loadScript();
+    page.element('compare-mode').value = 'states';
+    page.element('compare-uf-a').value = 'MG';
+    page.element('compare-uf-b').value = 'SP';
+    page.context.carregarComparacao();
+    await page.answer('uf=MG', stats(72148));
+    await page.answer('uf=SP', stats(36424));
+    const [header, value] = page.element('comparison-results').children[0].children;
+    assert.deepEqual([header.tagName, header.scope, header.text], ['TH', 'row', 'Acidentes']);
+    assert.deepEqual([value.tagName, value.text], ['TD', '72.148']);
+
+    page.context.carregarDistribuicao();
+    await page.answer('/api/distribuicao', {
+        resultado: [{ valor: 2017, acidentes: 89567 }], pagina: 1, total_paginas: 1, total_categorias: 1,
+    });
+    assert.match(page.element('distribution-table-body').text, /^2017 89\.567/);
 });
 
 const accident = {

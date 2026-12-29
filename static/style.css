@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500&display=swap');
-
 :root {
     --bg-main: #050810;
     --bg-card: rgba(8, 14, 28, 0.85);
@@ -7,8 +5,7 @@
     --border-color: rgba(255, 255, 255, 0.06);
     --border-glow: rgba(0, 200, 255, 0.15);
     --text-main: #e8eaf2;
-    --text-muted: #6b7280;
-    --text-dim: #374151;
+    --text-muted: #858d9c;
     --accent: #00c8ff;
     --accent-dim: rgba(0, 200, 255, 0.12);
     --accent-secondary: #0066cc;
@@ -81,6 +78,8 @@ body::after {
     opacity: 0.5;
 }
 
+.sidebar a { color: var(--accent); }
+
 .logo-area { display: flex; flex-direction: column; gap: 6px; }
 
 .logo-area h1 {
@@ -129,7 +128,7 @@ body::after {
 .sidebar-section-label {
     font-family: var(--font-mono);
     font-size: 0.58rem;
-    color: var(--text-dim);
+    color: var(--text-muted);
     text-transform: uppercase;
     letter-spacing: 2.5px;
     padding-bottom: 8px;
@@ -254,6 +253,7 @@ body::after {
 
 .custom-select:hover,
 .custom-select:focus { background-color: rgba(0,200,255,0.08); border-color: rgba(0,200,255,0.35); box-shadow: 0 0 12px rgba(0,200,255,0.1); }
+.custom-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .custom-select option { background-color: #0d1520; color: var(--text-main); }
 
 /* ─── CHARTS GRID ────────────────────────────────────── */
@@ -614,7 +614,6 @@ body::after {
     .chart-container.medium,
     .chart-container.large { grid-column: span 1; }
     .causas-grid { grid-template-columns: 1fr; }
-    .causas-tabela { max-height: 300px; overflow-y: auto; }
 }
 
 @media (max-width: 768px) {
@@ -736,7 +735,7 @@ body::after {
 .analyst-form textarea:focus-visible,
 .analyst-submit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .analyst-form textarea:read-only { opacity: 0.55; cursor: not-allowed; }
-.analyst-form textarea::placeholder { color: var(--text-dim); }
+.analyst-form textarea::placeholder { color: var(--text-muted); }
 
 .analyst-suggestions { margin-top: 14px; }
 .analyst-suggestions-title {
@@ -826,12 +825,12 @@ body::after {
 .comparison-table td { padding: 11px 13px; border-bottom: 1px solid var(--border-color); font-size: 0.75rem; }
 .comparison-table th { color: var(--text-muted); font-size: 0.67rem; font-weight: 600; }
 .comparison-table td { color: var(--text-main); }
-.comparison-table tbody tr:last-child td { border-bottom: none; }
-.comparison-table tbody td:first-child { color: var(--text-muted); font-weight: 600; }
+.comparison-table tbody tr:last-child > * { border-bottom: none; }
+.comparison-table tbody th { font-size: 0.75rem; }
 .comparison-table tbody td[colspan] { color: var(--text-muted); text-align: center; }
-.comparison-delta { display: flex; flex-direction: column; gap: 2px; }
+.comparison-delta > * { display: block; }
 .comparison-delta strong { color: var(--accent); font: 700 0.8rem var(--font-mono); }
-.comparison-delta small { color: var(--text-muted); font-size: 0.63rem; }
+.comparison-delta small { margin-top: 2px; color: var(--text-muted); font-size: 0.63rem; }
 .comparison-note { margin: 10px 0 0; font-size: 0.66rem; }
 
 .explorer-description,
@@ -861,6 +860,12 @@ body::after {
     border: 1px solid var(--border-color);
     border-radius: 9px;
 }
+
+a:focus-visible,
+summary:focus-visible,
+.data-table-scroll:focus-visible,
+.comparison-table-wrapper:focus-visible,
+#mapContainer:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .data-table {
     width: 100%;
@@ -1080,6 +1085,11 @@ body::after {
 
     .stat-card {
         min-width: 0;
+        padding: 12px;
+    }
+
+    .stat-value {
+        font-size: clamp(1rem, 2.7vw, 1.5rem);
     }
 }
 
@@ -1099,6 +1109,14 @@ body::after {
     .sidebar > div:nth-child(3) {
         grid-column: 1;
         grid-row: auto;
+    }
+
+    .stat-card {
+        padding: 12px 10px;
+    }
+
+    .stat-value {
+        font-size: clamp(1rem, 4.6vw, 1.5rem);
     }
 
     .main-content {
@@ -1150,14 +1168,18 @@ body::after {
 
     .causas-tabela-header,
     .causas-tabela-row {
-        grid-template-columns: minmax(0, 1fr) 54px 48px 66px;
-        padding-inline: 8px;
-        font-size: 0.58rem;
+        grid-template-columns: minmax(0, 1fr) 60px 48px 68px;
+        padding-inline: 10px;
+        font-size: 0.7rem;
     }
 
     .causas-tabela-header {
-        font-size: 0.52rem;
-        letter-spacing: 0.5px;
+        font-size: 0.6rem;
+        letter-spacing: 0;
+    }
+
+    .causa-nome {
+        white-space: normal;
     }
 
     #mapContainer {
@@ -1181,15 +1203,18 @@ body::after {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
+    .stat-value {
+        font-size: 1.5rem;
+    }
+
     .filters {
         grid-template-columns: minmax(0, 1fr);
     }
 
     .causas-tabela-header,
     .causas-tabela-row {
-        grid-template-columns: minmax(0, 1fr) 48px 44px 60px;
-        padding-inline: 6px;
-        font-size: 0.54rem;
+        grid-template-columns: minmax(0, 1fr) 54px 42px 62px;
+        padding-inline: 8px;
     }
 }
 

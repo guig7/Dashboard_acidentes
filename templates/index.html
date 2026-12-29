@@ -31,15 +31,15 @@
                 <div class="stats-area" style="margin-top: 12px;">
                     <div class="stat-card accent-card">
                         <p class="stat-label">Total Acidentes</p>
-                        <h2 class="stat-value highlight" id="total_acidentes">—</h2>
+                        <p class="stat-value highlight" id="total_acidentes">—</p>
                     </div>
                     <div class="stat-card hazard-card">
                         <p class="stat-label">Total Mortos</p>
-                        <h2 class="stat-value hazard" id="total_mortos">—</h2>
+                        <p class="stat-value hazard" id="total_mortos">—</p>
                     </div>
                     <div class="stat-card warning-card">
                         <p class="stat-label">Total Feridos</p>
-                        <h2 class="stat-value warning" id="total_feridos">—</h2>
+                        <p class="stat-value warning" id="total_feridos">—</p>
                     </div>
                 </div>
             </div>
@@ -62,7 +62,7 @@
                 <h2>Seguridade Viária <span>/ Brasil</span></h2>
                 <div class="filters">
                     <span id="timestamp"></span>
-                    <select id="filter-ano" class="custom-select">
+                    <select id="filter-ano" class="custom-select" aria-label="Ano">
                         <option value="">Todos os Anos</option>
                         <option value="2024">2024</option>
                         <option value="2023">2023</option>
@@ -73,7 +73,7 @@
                         <option value="2018">2018</option>
                         <option value="2017">2017</option>
                     </select>
-                    <select id="filter-uf" class="custom-select">
+                    <select id="filter-uf" class="custom-select" aria-label="Estado (UF)">
                         <option value="">Todos os Estados</option>
                         <option value="AC">AC</option>
                         <option value="AL">AL</option>
@@ -228,7 +228,7 @@
                         </div>
                     </div>
                     <p id="comparison-status" class="comparison-status" role="status" aria-live="polite">Carregando comparação...</p>
-                    <div class="comparison-table-wrapper">
+                    <div class="comparison-table-wrapper" role="region" aria-label="Tabela da comparação" tabindex="0">
                         <table class="comparison-table">
                             <thead>
                                 <tr>
@@ -250,7 +250,7 @@
                 <div class="chart-container large">
                     <h3 class="chart-title">Evolução Anual de Acidentes</h3>
                     <div class="chart-wrapper">
-                        <canvas id="evolucaoAcidentes"></canvas>
+                        <canvas id="evolucaoAcidentes" role="img" aria-label="Acidentes por ano. Carregando."></canvas>
                     </div>
                 </div>
 
@@ -269,7 +269,7 @@
                 <div class="chart-container medium">
                     <h3 class="chart-title">Acidentes por Hora do Dia</h3>
                     <div class="chart-wrapper">
-                        <canvas id="heatmapHorarios"></canvas>
+                        <canvas id="heatmapHorarios" role="img" aria-label="Acidentes por hora do dia. Carregando."></canvas>
                     </div>
                 </div>
 
@@ -277,7 +277,7 @@
                 <div class="chart-container large">
                     <h3 class="chart-title">Vítimas Fatais por Ano</h3>
                     <div class="chart-wrapper">
-                        <canvas id="evolucaoMortos"></canvas>
+                        <canvas id="evolucaoMortos" role="img" aria-label="Mortos por ano. Carregando."></canvas>
                     </div>
                 </div>
 
@@ -285,7 +285,7 @@
                 <div class="chart-container full-width">
                     <h3 class="chart-title">Ranking — Taxa de Severidade por Estado</h3>
                     <div class="chart-wrapper ranking-chart-wrapper">
-                        <canvas id="rankingEstados"></canvas>
+                        <canvas id="rankingEstados" role="img" aria-label="Taxa de severidade por UF. Carregando."></canvas>
                     </div>
                 </div>
 
@@ -307,21 +307,21 @@
                         <span class="map-touch-hint">Deslize para rolar a página; use “Mover mapa” para deslocar o mapa.</span>
                         <span id="map-status" role="status">Selecione uma BR para ver o trajeto e seus acidentes.</span>
                     </div>
-                    <div id="mapContainer"></div>
+                    <div id="mapContainer" role="region" aria-label="Mapa dos acidentes e das rodovias federais"></div>
                 </div>
 
                 <!-- ── NOVO: Top Causas ── -->
                 <div class="chart-container full-width">
                     <h3 class="chart-title">Principais Causas de Acidentes</h3>
-                    <div class="causas-tabela">
-                <div class="causas-tabela-header">
-                     <span>Causa</span>
-                    <span>Acidentes</span>
-                    <span>Mortos</span>
-                    <span>Severidade</span>
-                </div>
-                    <div id="causasTabelaBody"></div>
-                </div>
+                    <div class="causas-tabela" role="table" aria-label="Principais causas registradas">
+                        <div class="causas-tabela-header" role="row">
+                            <span role="columnheader">Causa</span>
+                            <span role="columnheader">Acidentes</span>
+                            <span role="columnheader">Mortos</span>
+                            <span role="columnheader">Severidade</span>
+                        </div>
+                        <div id="causasTabelaBody" role="rowgroup"></div>
+                    </div>
                 </div>
 
                 <section class="chart-container full-width data-explorer" aria-labelledby="distribution-title">
@@ -369,20 +369,20 @@
                     <p id="distribution-status" class="explorer-status" role="status" aria-live="polite">
                         Carregando distribuições...
                     </p>
-                    <div class="data-table-scroll">
+                    <div class="data-table-scroll" role="region" aria-label="Tabela da distribuição" tabindex="0">
                         <table class="data-table">
                             <thead>
                                 <tr>
-                                    <th>Categoria</th>
-                                    <th>Acidentes</th>
-                                    <th>Mortes</th>
-                                    <th>Feridos</th>
-                                    <th>Feridos leves</th>
-                                    <th>Feridos graves</th>
-                                    <th>Pessoas</th>
-                                    <th>Ilesos</th>
-                                    <th>Ignorados</th>
-                                    <th>Veículos</th>
+                                    <th scope="col">Categoria</th>
+                                    <th scope="col">Acidentes</th>
+                                    <th scope="col">Mortes</th>
+                                    <th scope="col">Feridos</th>
+                                    <th scope="col">Feridos leves</th>
+                                    <th scope="col">Feridos graves</th>
+                                    <th scope="col">Pessoas</th>
+                                    <th scope="col">Ilesos</th>
+                                    <th scope="col">Ignorados</th>
+                                    <th scope="col">Veículos</th>
                                 </tr>
                             </thead>
                             <tbody id="distribution-table-body"></tbody>
@@ -405,22 +405,22 @@
                     <p id="records-status" class="explorer-status" role="status" aria-live="polite">
                         Carregando registros...
                     </p>
-                    <div class="data-table-scroll">
+                    <div class="data-table-scroll" role="region" aria-label="Tabela de registros" tabindex="0">
                         <table class="data-table records-table">
                             <thead>
                                 <tr>
-                                    <th>Data</th>
-                                    <th>Horário</th>
-                                    <th>UF</th>
-                                    <th>BR</th>
-                                    <th>Município</th>
-                                    <th>Condição meteorológica</th>
-                                    <th>Causa registrada</th>
-                                    <th>Tipo de acidente</th>
-                                    <th>Classificação</th>
-                                    <th>Mortos</th>
-                                    <th>Feridos</th>
-                                    <th>Detalhes</th>
+                                    <th scope="col">Data</th>
+                                    <th scope="col">Horário</th>
+                                    <th scope="col">UF</th>
+                                    <th scope="col">BR</th>
+                                    <th scope="col">Município</th>
+                                    <th scope="col">Condição meteorológica</th>
+                                    <th scope="col">Causa registrada</th>
+                                    <th scope="col">Tipo de acidente</th>
+                                    <th scope="col">Classificação</th>
+                                    <th scope="col">Mortos</th>
+                                    <th scope="col">Feridos</th>
+                                    <th scope="col">Detalhes</th>
                                 </tr>
                             </thead>
                             <tbody id="records-table-body"></tbody>
