@@ -190,6 +190,7 @@ function mostrarAvisoPainel(visible) {
 function carregarTudo() {
     dashboardLoadSequence += 1;
     mostrarAvisoPainel(false);
+    if (!availableRoads.size) carregarListaRodovias();
     carregarResumo();
     carregarTaxaSeveridade();
     carregarEvolucaoAno();
@@ -362,7 +363,6 @@ document.addEventListener('DOMContentLoaded', () => {
     ligarPaginacao('distribution', distributionPager, carregarDistribuicao);
     ligarPaginacao('records', recordsPager, carregarRegistros);
     document.getElementById('dashboard-retry').addEventListener('click', () => {
-        if (!availableRoads.size) carregarListaRodovias();
         carregarTudo();
         carregarComparacao();
     });
@@ -374,7 +374,6 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('[data-map-mode]').forEach(button => {
         button.addEventListener('click', () => setAccidentMode(button.dataset.mapMode));
     });
-    carregarListaRodovias();
     iniciarComparador();
     carregarSugestoesAnalista();
     carregarStatusAnalista();
@@ -1010,9 +1009,10 @@ async function carregarListaRodovias() {
     const select = document.getElementById('filter-br');
     try {
         const [segments, accidents] = await Promise.all([
-            fetchJson('/data/roads/manifest.json'),
-            fetchJson('/data/roads/accident_manifest.json')
+            carregarJsonEmCache(roadGeometries, 'manifest', '/data/roads/manifest.json'),
+            carregarJsonEmCache(roadGeometries, 'accidents', '/data/roads/accident_manifest.json')
         ]);
+        if (availableRoads.size) return;
         availableRoads = new Set(accidents.map(String));
         select.replaceChildren(new Option('Escolha uma BR', ''), ...segments
             .filter(route => availableRoads.has(String(route.br)))
@@ -1356,7 +1356,11 @@ function mostrarGeometriaRodovia(collection, br, uf) {
             layer.on('click', () => {
                 const select = document.getElementById('filter-br');
                 if (!availableRoads.has(featureBr)) {
-                    document.getElementById('map-status').textContent = `BR-${featureBr}: sem acidentes registrados nesta base.`;
+                    const listLoaded = availableRoads.size > 0;
+                    document.getElementById('map-status').textContent = listLoaded
+                        ? `BR-${featureBr}: sem acidentes registrados nesta base.`
+                        : 'A lista de rodovias não carregou. Tente novamente para selecionar uma BR.';
+                    if (!listLoaded) mostrarAvisoPainel(true);
                     return;
                 }
                 select.value = featureBr;

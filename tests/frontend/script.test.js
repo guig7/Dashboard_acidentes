@@ -40,15 +40,17 @@ function fakeLeaflet() {
     const calls = { canvas: 0, fitBounds: 0, geoJSON: 0 };
     class Layer {
         layers = [];
+        listeners = {};
         wasOnMap = false;
         addLayer(layer) { this.layers.push(layer); }
         addTo(target) { target.addLayer(this); return this; }
         bindPopup(content) { this.popup = content; return this; }
+        bindTooltip() {}
         bringToBack() {}
         clearLayers() { this.layers = []; }
         eachLayer(callback) { this.layers.forEach(callback); }
         getBounds() { return { isValid: () => true }; }
-        on() {}
+        on(type, listener) { this.listeners[type] = listener; }
         setLatLngs(points) {
             // leaflet.heat usa o mapa ao redesenhar, mesmo depois de sair dele.
             if (this.wasOnMap && !map.hasLayer(this)) throw new TypeError("reading '_animating'");
@@ -72,7 +74,16 @@ function fakeLeaflet() {
         canvas() { calls.canvas += 1; return {}; },
         circleMarker: () => new Layer(),
         control: { zoom: () => new Layer() },
-        geoJSON() { calls.geoJSON += 1; return new Layer(); },
+        geoJSON({ features }, { onEachFeature } = {}) {
+            calls.geoJSON += 1;
+            const group = new Layer();
+            features.forEach((feature) => {
+                const layer = new Layer();
+                onEachFeature?.(feature, layer);
+                group.addLayer(layer);
+            });
+            return group;
+        },
         heatLayer: () => new Layer(),
         latLngBounds: () => ({ extend() {}, isValid: () => false }),
         layerGroup: () => new Layer(),
@@ -101,6 +112,7 @@ function loadScript({ withChart = true, L } = {}) {
     }
     const context = vm.createContext({
         AbortController, URL, URLSearchParams,
+        Option: function Option(text, value) { return Object.assign(new FakeElement(), { textContent: text, value }); },
         ...(withChart ? { Chart } : {}),
         ...(L ? { L } : {}),
         cancelAnimationFrame: (id) => frames.delete(id),
@@ -374,6 +386,28 @@ test('o status do mapa informa a amostra e o total do recorte', async () => {
         await updateMap(page, { uf: 'MG', ano: '2020' }),
         /^Mapa filtrado para MG · 2020: 2 de 8\.376 acidentes exibidos \(amostra\)\./,
     );
+});
+
+test('sem a lista de rodovias, o clique não afirma que a BR não tem acidentes', async () => {
+    const page = loadScript(fakeLeaflet());
+    const notice = page.element('dashboard-notice');
+    const road = { properties: { br: '116', uf: 'MG' } };
+    const click = () => page.run('roadLayer').layers[0].listeners.click();
+    page.context.carregarTudo();
+    await page.answer('manifest.json', { erro: 'Falha' }, 503);
+    await page.answer('accident_manifest.json', ['116']);
+    assert.equal(notice.hidden, false);
+    await page.answerAll({ ...mapData, 'all.geojson': { features: [road] } });
+    click();
+    assert.match(page.element('map-status').textContent, /lista de rodovias não carregou/);
+
+    page.context.carregarTudo();
+    await page.answer('/data/roads/manifest.json', [{ br: '116' }]);
+    assert.equal(page.element('filter-br').children[1].textContent, 'BR-116');
+    assert.equal(notice.hidden, true);
+    await page.answerAll(mapData);
+    click();
+    assert.equal(page.element('filter-br').value, '116');
 });
 
 test('o popup escapa os textos da base e mostra o km com vírgula', () => {
