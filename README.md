@@ -49,7 +49,7 @@ As fontes do projeto são:
 - **Rodovias federais:** geometrias do [DNIT / Infra S.A.](https://geo.infrasa.gov.br/server/rest/services/Hosted/Rodovias_Federais/FeatureServer/0).
 - **Brasil e UFs:** malhas geográficas da [API de Malhas do IBGE](https://servicodados.ibge.gov.br/api/docs/malhas?versao=3).
 
-Na preparação, o CSV é lido como arquivo separado por ponto e vírgula e codificado em Latin-1. O processo valida as colunas esperadas, converte campos numéricos, normaliza BR e UF, interpreta datas nos formatos encontrados na fonte e deriva ano, mês e hora para as análises. Registros sem coordenadas válidas continuam nos resumos, distribuições e consultas tabulares; apenas registros com coordenadas válidas e plausíveis podem ser desenhados no mapa.
+Na preparação, o CSV é lido como arquivo separado por ponto e vírgula e codificado em Latin-1. O processo valida as colunas esperadas, converte campos numéricos, normaliza BR e UF, interpreta as datas com o mês antes do dia, como a fonte as grava (`M/D/AA` e `MM/DD/AAAA`), e deriva ano, mês e hora para as análises. A geração é interrompida se as datas não corresponderem ao dia da semana registrado. Registros sem coordenadas válidas continuam nos resumos, distribuições e consultas tabulares; apenas registros com coordenadas válidas e plausíveis podem ser desenhados no mapa.
 
 Na versão dos dados atualmente preparada, o manifesto contabiliza 547.347 registros e 30 campos por registro. Essa contagem pode mudar quando a fonte for atualizada.
 

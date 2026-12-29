@@ -16,6 +16,7 @@ from data_schema import (
     RECORD_GROUPABLE_FIELDS,
     RECORD_INTEGER_FIELDS,
     RECORD_OUTPUT_FIELDS,
+    parse_source_date,
 )
 
 DEFAULT_PAGE_SIZE = 50
@@ -25,7 +26,6 @@ MAX_ANALYSIS_FILTERS = 10
 MAX_ANALYSIS_RESULTS = 10
 DEFAULT_ANALYSIS_LIMIT = 5
 _PARTITION_PATH = re.compile(r"year_(?:20(?:1[7-9]|2[0-4])|unknown)/uf_(?:[A-Z]{2}|unknown)\Z")
-_SHORT_YEAR_DATE = re.compile(r"\d{1,2}/\d{1,2}/\d{2}\Z")
 _ANALYSIS_METRIC_FIELDS = {
     "acidentes": None,
     "mortes": "mortos",
@@ -297,11 +297,9 @@ def validate_record_analysis(payload: object) -> ValidatedRecordAnalysis:
     if km_min is not None and km_max is not None and km_min > km_max:
         raise RecordValidationError("'km_min' deve ser menor ou igual a 'km_max'.")
 
-    exact_date = filters.get("data_inversa")
-    if year is None and isinstance(exact_date, str):
-        parsed_date = _parse_date(exact_date)
-        if parsed_date is not None:
-            year = parsed_date.year if parsed_date.year in YEARS else None
+    exact_date = _parse_query_date(filters.get("data_inversa"))
+    if year is None and exact_date is not None:
+        year = exact_date.year
     if year is None and start_date is not None and end_date is not None:
         if start_date.year == end_date.year and start_date.year in YEARS:
             year = start_date.year
@@ -516,6 +514,8 @@ def _validate_record_filters(value: object) -> dict[str, object]:
                 raise RecordValidationError(f"'{field}' deve ser um número finito.")
             validated[field] = float(selected)
         elif isinstance(selected, str):
+            if field == "data_inversa":
+                _validate_date(selected, field)
             validated[field] = selected
         else:
             raise RecordValidationError(f"Filtro inválido para o campo '{field}'.")
@@ -527,16 +527,20 @@ def _validate_date(value: object, field: str) -> datetime | None:
         return None
     if not isinstance(value, str):
         raise RecordValidationError(f"'{field}' deve usar o formato DD/MM/AAAA.")
-    parsed = _parse_date(value)
+    parsed = _parse_query_date(value)
     if parsed is None or parsed.year not in YEARS:
-        raise RecordValidationError(f"'{field}' deve ser uma data entre 2017 e 2024.")
+        raise RecordValidationError(
+            f"'{field}' deve ser uma data DD/MM/AAAA entre 2017 e 2024."
+        )
     return parsed
 
 
-def _parse_date(value: str) -> datetime | None:
-    date_format = "%m/%d/%y" if _SHORT_YEAR_DATE.fullmatch(value) else "%d/%m/%Y"
+def _parse_query_date(value: object) -> datetime | None:
+    """Parse a date typed in a query, always as DD/MM/YYYY."""
+    if not isinstance(value, str):
+        return None
     try:
-        return datetime.strptime(value, date_format)
+        return datetime.strptime(value.strip(), "%d/%m/%Y")
     except ValueError:
         return None
 
@@ -578,15 +582,13 @@ def _matches_record(
     km_min: float | None,
     km_max: float | None,
 ) -> bool:
+    row_date = parse_source_date(record.get("data_inversa"))
     for field, expected in filters.items():
+        if field == "data_inversa" and expected is not None:
+            if row_date != _parse_query_date(expected):
+                return False
+            continue
         actual = _record_field_value(record, field)
-        if field == "data_inversa" and isinstance(expected, str):
-            actual_date = _parse_date(actual) if isinstance(actual, str) else None
-            expected_date = _parse_date(expected)
-            if actual_date is not None and expected_date is not None:
-                if actual_date != expected_date:
-                    return False
-                continue
         if isinstance(expected, str) and isinstance(actual, str):
             if _normalize_filter(field, expected) != _normalize_filter(field, actual):
                 return False
@@ -596,8 +598,6 @@ def _matches_record(
         elif actual != expected:
             return False
 
-    row_date_text = record.get("data_inversa")
-    row_date = _parse_date(row_date_text) if isinstance(row_date_text, str) else None
     if start_date is not None or end_date is not None:
         if row_date is None:
             return False
@@ -618,18 +618,13 @@ def _matches_record(
 
 
 def _record_field_value(record: Mapping[str, object], field: str) -> object:
-    if field == "data_inversa":
-        value = record.get(field)
-        parsed = _parse_date(value) if isinstance(value, str) else None
-        return parsed.strftime("%d/%m/%Y") if parsed is not None else value
-    if field == "ano":
-        value = record.get("data_inversa")
-        parsed = _parse_date(value) if isinstance(value, str) else None
-        return str(parsed.year) if parsed is not None else "Não informado"
-    if field == "mes":
-        value = record.get("data_inversa")
-        parsed = _parse_date(value) if isinstance(value, str) else None
-        return f"{parsed.month:02d}" if parsed is not None else "Não informado"
+    if field in {"data_inversa", "ano", "mes"}:
+        parsed = parse_source_date(record.get("data_inversa"))
+        if field == "data_inversa":
+            return parsed.strftime("%d/%m/%Y") if parsed is not None else record.get(field)
+        if parsed is None:
+            return "Não informado"
+        return str(parsed.year) if field == "ano" else f"{parsed.month:02d}"
     if field == "hora":
         value = record.get("horario")
         if isinstance(value, str) and len(value) >= 2 and value[:2].isdigit():

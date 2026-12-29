@@ -8,6 +8,7 @@ import pandas as pd
 
 from src.data_schema import ANALYTIC_DIMENSIONS, ANALYTIC_METRICS, RECORD_COLUMNS
 from tools.build_data import (
+    check_dates_against_weekdays,
     parse_accident_dates,
     write_analytics,
     write_record_assets,
@@ -83,15 +84,18 @@ class BuildDataTests(unittest.TestCase):
         self.assertIsNone(second_shard["rows"][0][25])
         self.assertEqual(second_shard["rows"][0][13], "Céu claro")
 
-    def test_short_us_dates_and_long_dates_parse_consistently(self):
+    def test_source_dates_read_the_month_before_the_day(self):
         parsed = parse_accident_dates(pd.Series([
             "1/23/17",
-            "23/01/2017",
+            "03/08/2017",
             "12/31/17",
+            "23/01/2017",
+            "02/30/2017",
+            None,
         ]))
         self.assertEqual(
-            parsed.dt.strftime("%Y-%m-%d").tolist(),
-            ["2017-01-23", "2017-01-23", "2017-12-31"],
+            parsed.dt.strftime("%Y-%m-%d").fillna("").tolist(),
+            ["2017-01-23", "2017-03-08", "2017-12-31", "2017-01-23", "", ""],
         )
 
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -110,6 +114,15 @@ class BuildDataTests(unittest.TestCase):
                 "year_2017/uf_AC",
             )
 
+    def test_build_stops_when_dates_contradict_the_recorded_weekday(self):
+        source = pd.Series(["03/08/2017", "1/23/17", "12/31/17"])
+        weekdays = pd.Series(["quarta-feira", "segunda-feira", "domingo"])
+        check_dates_against_weekdays(parse_accident_dates(source), weekdays)
+
+        swapped = pd.to_datetime(pd.Series(["2017-08-03", "2017-01-23", "2017-12-31"]))
+        with self.assertRaisesRegex(ValueError, "dia da semana"):
+            check_dates_against_weekdays(swapped, weekdays)
+
     def test_weather_analytics_aggregate_full_rows_and_metrics(self):
         input_rows = [
             source_row(1, "01/01/2017", "SP", "Chuva", 1, 2),
@@ -121,7 +134,7 @@ class BuildDataTests(unittest.TestCase):
             item = {"ano": year, "uf": row["uf"]}
             item.update({
                 dimension: year if dimension == "ano" else (
-                    row["data_inversa"][3:5] if dimension == "mes" else (
+                    row["data_inversa"][:2] if dimension == "mes" else (
                         "08:00" if dimension == "hora" else
                         row[dimension] or "Não informado"
                     )

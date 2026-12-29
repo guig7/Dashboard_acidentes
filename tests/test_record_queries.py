@@ -242,6 +242,29 @@ class QueryRecordsTests(unittest.TestCase):
             "causa_acidente": "Acúmulo de água",
         }])
 
+    def test_analysis_reads_source_dates_with_the_month_first(self):
+        manifest = {
+            **ANALYSIS_MANIFEST,
+            "total_registros": 1,
+            "particoes": [{**ANALYSIS_MANIFEST["particoes"][0], "quantidade": 1}],
+        }
+
+        def analyze(**query):
+            return analyze_records(
+                manifest,
+                {"ano": 2023, "uf": "MG", **query},
+                lambda _path: {"rows": [_record(data_inversa="03/08/2023")]},
+            )
+
+        sample = analyze(data_inicio="08/03/2023", data_fim="08/03/2023", campos=["data_inversa", "mes"])
+        self.assertEqual(
+            sample["resultado"]["registros"],
+            [{"data_inversa": "08/03/2023", "mes": "03"}],
+        )
+        self.assertEqual(analyze(filtros={"data_inversa": "08/03/2023"})["total_registros"], 1)
+        self.assertEqual(analyze(filtros={"data_inversa": "03/08/2023"})["total_registros"], 0)
+        self.assertEqual(analyze(agrupar_por="mes")["resultado"][0]["valor"], "03")
+
     def test_analysis_requires_scope_and_rejects_scans_over_budget(self):
         with self.assertRaises(RecordScopeError):
             analyze_records(
@@ -272,6 +295,8 @@ class QueryRecordsTests(unittest.TestCase):
             {"ano": 2023, "filtros": {"sql": "SELECT"}},
             {"ano": 2023, "km_min": 20, "km_max": 10},
             {"ano": 2023, "data_inicio": "31/02/2023"},
+            {"ano": 2023, "data_inicio": "3/8/23"},
+            {"ano": 2023, "filtros": {"data_inversa": "3/8/23"}},
         ):
             with self.subTest(query=query), self.assertRaises(RecordValidationError):
                 analyze_records(

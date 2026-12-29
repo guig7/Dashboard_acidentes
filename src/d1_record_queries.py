@@ -1,6 +1,7 @@
 """Validated detailed-record queries against the Cloudflare D1 binding."""
 
 from collections.abc import Callable, Mapping
+from datetime import datetime
 import math
 from typing import cast
 
@@ -15,7 +16,7 @@ from record_queries import (
     _ANALYSIS_METRIC_FIELDS,
     _normalize_filter,
     _normalize_text,
-    _parse_date,
+    _parse_query_date,
     validate_record_analysis,
 )
 
@@ -157,13 +158,10 @@ def _build_where(
             clauses.append(f"ABS({field} - ?) <= 0.000001")
             parameters.append(expected)
         elif field == "data_inversa":
-            parsed_date = _parse_date(cast(str, expected))
-            if parsed_date is None:
-                clauses.append("data_inversa_norm = ?")
-                parameters.append(_normalize_filter(field, cast(str, expected)))
-            else:
-                clauses.append("data_iso = ?")
-                parameters.append(parsed_date.strftime("%Y-%m-%d"))
+            clauses.append("data_iso = ?")
+            parameters.append(
+                cast(datetime, _parse_query_date(expected)).strftime("%Y-%m-%d")
+            )
         else:
             clauses.append(f"{_FILTER_COLUMNS[field]} = ?")
             parameters.append(_normalize_filter(field, cast(str, expected)))

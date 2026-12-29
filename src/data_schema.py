@@ -1,5 +1,10 @@
 """Shared schema for prepared PRF records and deterministic aggregates."""
 
+from datetime import datetime
+import re
+
+_SOURCE_DATE = re.compile(r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{2}|[0-9]{4})")
+
 RECORD_COLUMNS = (
     "id", "data_inversa", "dia_semana", "horario", "uf", "br", "km", "municipio",
     "causa_acidente", "tipo_acidente", "classificacao_acidente", "fase_dia",
@@ -85,3 +90,21 @@ RECORD_INTEGER_FIELDS = frozenset({
 })
 
 RECORD_FLOAT_FIELDS = frozenset({"km", "latitude", "longitude"})
+
+
+def parse_source_date(value: object) -> datetime | None:
+    """Parse a date exactly as it is written in the source CSV.
+
+    The source writes the month first in both of its formats, M/D/YY and
+    MM/DD/YYYY; only this reading matches the recorded day of the week. A first
+    number above 12 can only be a day, so that value is read as DD/MM.
+    """
+    match = _SOURCE_DATE.fullmatch(value.strip()) if isinstance(value, str) else None
+    if match is None:
+        return None
+    first, second, year = (int(part) for part in match.groups())
+    month, day = (first, second) if first <= 12 else (second, first)
+    try:
+        return datetime(year + 2000 if len(match[3]) == 2 else year, month, day)
+    except ValueError:
+        return None

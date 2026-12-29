@@ -161,6 +161,23 @@ class D1RecordQueryTests(unittest.TestCase):
         self.assertEqual(result["resultado"][0]["mortes"], 1)
         self.assertEqual(result["resultado"][0]["pessoas"], 3)
 
+    def test_seed_and_queries_read_source_dates_with_the_month_first(self):
+        values = _row_values(_record(id="4", data_inversa="03/08/2023"), 4)
+        placeholders = ", ".join("?" for _ in values)
+        self.connection.execute(f"INSERT INTO records VALUES ({placeholders})", values)
+
+        def dates(**query):
+            result = analyze_d1_records(
+                {"ano": 2023, "campos": ["id", "data_inversa", "mes"], **query},
+                self._execute,
+            )
+            return [tuple(row.values()) for row in result["resultado"]["registros"]]
+
+        expected = [("4", "08/03/2023", "03")]
+        self.assertEqual(dates(filtros={"data_inversa": "08/03/2023"}), expected)
+        self.assertEqual(dates(data_inicio="08/03/2023", data_fim="08/03/2023"), expected)
+        self.assertEqual(dates(filtros={"data_inversa": "03/08/2023"}), [])
+
     def test_sample_query_uses_date_ranges_and_returns_derived_fields(self):
         stored_date = self.connection.execute(
             "SELECT data_inversa, data_iso FROM records WHERE id = '2'"

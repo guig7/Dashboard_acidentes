@@ -10,8 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from d1_schema import D1_RECORD_COLUMNS, NORMALIZED_FIELDS
-from data_schema import RECORD_COLUMNS, RECORD_FLOAT_FIELDS, RECORD_INTEGER_FIELDS
-from record_queries import _normalize_filter, _parse_date
+from data_schema import (
+    RECORD_COLUMNS,
+    RECORD_FLOAT_FIELDS,
+    RECORD_INTEGER_FIELDS,
+    parse_source_date,
+)
+from record_queries import _normalize_filter
 
 MAX_STATEMENT_BYTES = 90_000
 MAX_ROWS_PER_STATEMENT = 100
@@ -35,8 +40,7 @@ def _literal(value):
 
 
 def _derived_values(record):
-    date_text = record.get("data_inversa")
-    parsed_date = _parse_date(date_text) if isinstance(date_text, str) else None
+    parsed_date = parse_source_date(record.get("data_inversa"))
     if parsed_date is not None and parsed_date.year not in range(2017, 2025):
         parsed_date = None
     if parsed_date is not None:

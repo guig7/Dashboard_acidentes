@@ -51,6 +51,15 @@ Faça a recarga em um banco D1 isolado da versão publicada. Execute primeiro as
 - `COUNT(*)` de `records` é igual a `total_registros` no manifesto dos registros;
 - `COUNT(DISTINCT id)` é igual ao total;
 - totais por ano e UF conferem com os resumos gerados para o mesmo conjunto;
+- as datas correspondem ao dia da semana registrado; a consulta abaixo deve retornar zero:
+
+  ```sql
+  SELECT COUNT(*) FROM records
+  WHERE substr(dia_semana_norm, 1, 3) <> CASE strftime('%w', data_iso)
+    WHEN '0' THEN 'dom' WHEN '1' THEN 'seg' WHEN '2' THEN 'ter' WHEN '3' THEN 'qua'
+    WHEN '4' THEN 'qui' WHEN '5' THEN 'sex' ELSE 'sab' END;
+  ```
+
 - algumas consultas detalhadas representam o resultado esperado para recortes conhecidos.
 
 Depois da validação, altere o binding D1 do ambiente, publique o Worker e confira uma consulta detalhada no endpoint do analista. Não execute `reset.sql` no banco que atende ao site: a tabela ficaria vazia ou parcial durante a importação.

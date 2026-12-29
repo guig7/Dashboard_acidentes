@@ -350,19 +350,25 @@ function formatRecordValue(value) {
     return value === null || value === undefined || value === '' ? '—' : String(value);
 }
 
+// A origem grava o mês antes do dia (M/D/AA ou MM/DD/AAAA); os mapas novos usam AAAA-MM-DD.
 function formatRecordDate(value) {
     const raw = formatRecordValue(value).trim();
-    const shortDate = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);
-    if (!shortDate) return raw;
+    const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const source = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+    let year, month, day;
+    if (iso) {
+        [year, month, day] = iso.slice(1).map(Number);
+    } else if (source) {
+        [month, day, year] = source.slice(1).map(Number);
+        if (month > 12) [month, day] = [day, month];
+        if (year < 100) year += 2000;
+    } else {
+        return raw;
+    }
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    if (month < 1 || month > 12 || day < 1 || day > daysInMonth) return raw;
 
-    const month = Number(shortDate[1]);
-    const day = Number(shortDate[2]);
-    const year = Number(shortDate[3]);
-    if (month < 1 || month > 12 || year < 17 || year > 24) return raw;
-    const daysInMonth = new Date(Date.UTC(2000 + year, month, 0)).getUTCDate();
-    if (day < 1 || day > daysInMonth) return raw;
-
-    return `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/20${String(year).padStart(2, '0')}`;
+    return `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`;
 }
 
 function appendCell(row, value, className = '') {
@@ -1109,7 +1115,7 @@ async function carregarMapa() {
                     </div>
                     <div style="padding:10px 14px;display:flex;flex-direction:column;gap:6px;">
                         <div style="font-size:0.68rem;color:#6b7280;">
-                            <span style="color:#a0a0b0;">📅</span> ${r.data} às ${r.horario || '—'}
+                            <span style="color:#a0a0b0;">📅</span> ${formatRecordDate(r.data)} às ${r.horario || '—'}
                         </div>
                         <div style="font-size:0.7rem;color:#a0a0b0;line-height:1.4;">
                             <span style="color:#6b7280;">Causa:</span><br>
