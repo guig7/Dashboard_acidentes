@@ -40,15 +40,9 @@ def analyze_d1_records(
 ) -> dict[str, object]:
     analysis = validate_record_analysis(payload)
     where_sql, parameters = _build_where(analysis)
-    aggregate_sql = (
-        "SELECT "
-        + ", ".join(
-            f"{expression} AS {metric}"
-            for metric, expression in _METRIC_SQL.items()
-        )
-        + f" FROM records WHERE {where_sql}"
+    metrics_sql = ", ".join(
+        f"{expression} AS {metric}" for metric, expression in _METRIC_SQL.items()
     )
-    aggregate = _one_row(execute(aggregate_sql, parameters))
     response_filters = {
         "ano": analysis.year,
         "uf": analysis.state,
@@ -63,26 +57,18 @@ def analyze_d1_records(
         group_expression, display_expression, order_expression = _group_expressions(
             analysis.group_by
         )
-        total_categories_sql = (
-            "SELECT COUNT(DISTINCT "
-            + group_expression
-            + f") AS total_categorias FROM records WHERE {where_sql}"
-        )
-        total_categories = _one_row(
-            execute(total_categories_sql, parameters)
-        ).get("total_categorias", 0)
+        # The window totals cover every group before LIMIT, so one scan answers it all.
         group_sql = (
-            f"SELECT {display_expression} AS valor, "
-            + ", ".join(
-                f"{expression} AS {metric}"
-                for metric, expression in _METRIC_SQL.items()
-            )
-            + f" FROM records WHERE {where_sql}"
+            f"SELECT {display_expression} AS valor, {metrics_sql},"
+            " SUM(COUNT(*)) OVER () AS total_registros,"
+            " COUNT(*) OVER () AS total_categorias"
+            f" FROM records WHERE {where_sql}"
             + f" GROUP BY {group_expression}"
             + f" ORDER BY {analysis.metric} DESC, {order_expression} ASC"
             + " LIMIT ?"
         )
         grouped_rows = execute(group_sql, (*parameters, analysis.limit))
+        window_totals = grouped_rows[0] if grouped_rows else {}
         groups = [
             {
                 "valor": row["valor"],
@@ -100,11 +86,14 @@ def analyze_d1_records(
                 "metrica": analysis.metric,
             },
             "modo": "agrupamento",
-            "total_registros": _number(aggregate.get("acidentes")),
-            "total_categorias": _number(total_categories),
+            "total_registros": _number(window_totals.get("total_registros", 0)),
+            "total_categorias": _number(window_totals.get("total_categorias", 0)),
             "resultado": groups,
         }
 
+    aggregate = _one_row(
+        execute(f"SELECT {metrics_sql} FROM records WHERE {where_sql}", parameters)
+    )
     sample_columns = ", ".join(
         _sample_expression(field) + f" AS {field}"
         for field in analysis.fields

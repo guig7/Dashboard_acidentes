@@ -1,11 +1,14 @@
 """Cloudflare Worker entry point for the PRF dashboard."""
 
 import json
+import logging
 import time
 
 from flask import Flask, Response, abort, jsonify, request
+from flask.logging import default_handler
 from js import Object
-from pyodide.ffi import run_sync, to_js
+from pyodide.ffi import JsException, run_sync, to_js
+from werkzeug.exceptions import HTTPException
 from workers import wsgi
 
 from analyst_ai import (
@@ -31,6 +34,10 @@ from record_queries import (
 )
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+# Without an explicit level Flask drops INFO, and the analyst events never reach the logs.
+app.logger.setLevel(logging.INFO)
+default_handler.setFormatter(logging.Formatter("%(message)s"))
 _summary_cache = None
 _record_manifest_cache = None
 
@@ -39,6 +46,13 @@ STATES = {
     "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA",
     "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN",
     "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+}
+DEFAULT_ERROR_MESSAGES = {
+    400: "Requisição inválida. Envie um JSON bem formado.",
+    404: "Endereço não encontrado.",
+    405: "Método não permitido para este endereço.",
+    413: "O corpo da requisição ultrapassa o tamanho permitido.",
+    500: "Erro interno ao processar a requisição.",
 }
 
 
@@ -135,6 +149,11 @@ def analyze_prepared_records(query, telemetry=None):
                 if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
                     raise RecordDataError("A consulta D1 retornou linhas inválidas.")
                 return rows
+            except JsException as error:
+                app.logger.error("Falha na consulta D1: %s", error)
+                raise RecordDataError(
+                    "A consulta detalhada está indisponível no momento. Tente novamente mais tarde."
+                ) from error
             finally:
                 if telemetry is not None:
                     telemetry["d1_queries"] += 1
@@ -158,6 +177,24 @@ def analyze_prepared_records(query, telemetry=None):
         ),
         "backend": "JSON Static Assets",
     }
+
+
+def enforce_rate_limit(scope=""):
+    """Count one call per IP; detailed queries and questions use separate counters."""
+    rate_limiter = getattr(request.environ["workers.env"], "ANALYST_RATE_LIMITER", None)
+    if rate_limiter is None:
+        abort(503, description="Proteção contra excesso de chamadas não configurada.")
+    client = request.headers.get("CF-Connecting-IP") or "anonymous"
+    options = to_js({"key": f"{scope}{client}"}, dict_converter=Object.fromEntries)
+    try:
+        success = getattr(run_sync(rate_limiter.limit(options)), "success", None)
+    except JsException as error:
+        app.logger.error("Falha no limite de chamadas: %s", error)
+        success = None
+    if success is None:
+        abort(503, description="Não foi possível verificar o limite de chamadas.")
+    if not bool(success):
+        abort(429, description="Limite de consultas atingido. Tente novamente em um minuto.")
 
 
 def load_analytics_for_request():
@@ -225,10 +262,13 @@ def ranking_estados():
 def consulta_analista():
     if not request.is_json:
         abort(400, description="Envie o corpo da consulta com Content-Type application/json.")
+    payload = request.get_json()
+    if isinstance(payload, dict) and payload.get("operacao") == "analisar_registros":
+        enforce_rate_limit("consulta:")
     try:
         result = execute_query(
             load_summaries(),
-            request.get_json(),
+            payload,
             distribution_loader=load_analytics_dimension,
             record_analyzer=analyze_prepared_records,
         )
@@ -264,21 +304,7 @@ def perguntar_analista():
     ai_binding = getattr(env, "AI", None)
     if ai_binding is None:
         abort(503, description="Binding Workers AI não configurado.")
-    rate_limiter = getattr(env, "ANALYST_RATE_LIMITER", None)
-    if rate_limiter is None:
-        abort(503, description="Proteção contra excesso de chamadas não configurada.")
-
-    rate_limit_key = request.headers.get("CF-Connecting-IP") or "anonymous"
-    rate_limit_options = to_js(
-        {"key": rate_limit_key},
-        dict_converter=Object.fromEntries,
-    )
-    rate_limit_result = run_sync(rate_limiter.limit(rate_limit_options))
-    rate_limit_success = getattr(rate_limit_result, "success", None)
-    if rate_limit_success is None:
-        abort(503, description="Não foi possível verificar o limite de chamadas.")
-    if not bool(rate_limit_success):
-        abort(429, description="Limite de consultas atingido. Tente novamente em um minuto.")
+    enforce_rate_limit()
 
     started_at = time.perf_counter()
     telemetry = {
@@ -323,6 +349,11 @@ def perguntar_analista():
             return run_sync(
                 ai_binding.run(MODEL_ID, js_options, gateway_options)
             )
+        except JsException as error:
+            app.logger.error("Falha no Workers AI: %s", error)
+            raise AnalystAIError(
+                "O serviço de IA está indisponível no momento. Tente novamente em instantes."
+            ) from error
         finally:
             telemetry["ai_duration_ms"] += round(
                 (time.perf_counter() - inference_started_at) * 1000
@@ -345,6 +376,10 @@ def perguntar_analista():
     except (QueryDataError, RecordDataError) as error:
         outcome = "data_error"
         abort(503, description=str(error))
+    except HTTPException:
+        # The asset loaders abort with 503 when a prepared file is missing.
+        outcome = "data_error"
+        raise
     except Exception:
         outcome = "unexpected_error"
         raise
@@ -414,13 +449,16 @@ def registros():
     return jsonify(result)
 
 
-@app.errorhandler(400)
-@app.errorhandler(429)
-@app.errorhandler(502)
-@app.errorhandler(404)
-@app.errorhandler(503)
+@app.errorhandler(HTTPException)
 def json_error(error):
-    return jsonify({"erro": getattr(error, "description", "Recurso indisponível.")}), error.code
+    description = error.description
+    if description == type(error).description:
+        # The framework default is in English and speaks about browsers and proxies.
+        description = DEFAULT_ERROR_MESSAGES.get(error.code, "Recurso indisponível.")
+    response = error.get_response()
+    response.data = json.dumps({"erro": description}, ensure_ascii=False)
+    response.content_type = "application/json"
+    return response
 
 
 Default = wsgi.entrypoint(app)

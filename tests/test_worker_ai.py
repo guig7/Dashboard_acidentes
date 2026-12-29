@@ -1,4 +1,5 @@
 import importlib
+import io
 import json
 import sys
 import types
@@ -11,6 +12,31 @@ sys.path.insert(0, str(ROOT / "src"))
 
 SUMMARY_PATH = ROOT / "public" / "data" / "summary.json"
 RECORDS_DIR = ROOT / "public" / "data" / "records"
+DETAILED_QUERY = {
+    "operacao": "analisar_registros",
+    "ano": 2023,
+    "uf": "MG",
+    "agrupar_por": "causa_acidente",
+}
+
+
+class FakeJsException(Exception):
+    """Stands in for the errors that Pyodide raises when a JavaScript promise rejects."""
+
+
+def rejected(*_args):
+    raise FakeJsException("D1_ERROR: exceeded daily quota")
+
+
+def fake_env(**overrides):
+    values = {
+        "ANALYST_AI_ENABLED": "true",
+        "AI": types.SimpleNamespace(run=rejected),
+        "ANALYST_RATE_LIMITER": types.SimpleNamespace(
+            limit=lambda _options: types.SimpleNamespace(success=True)
+        ),
+    }
+    return types.SimpleNamespace(**{**values, **overrides})
 
 
 class WorkerAITests(unittest.TestCase):
@@ -27,6 +53,7 @@ class WorkerAITests(unittest.TestCase):
         pyodide_module.__path__ = []
         ffi_module = types.ModuleType("pyodide.ffi")
         ffi_module.run_sync = lambda value: value
+        ffi_module.JsException = FakeJsException
 
         def to_js(value, dict_converter):
             if isinstance(value, dict):
@@ -238,39 +265,26 @@ class WorkerAITests(unittest.TestCase):
 
             def all(self):
                 calls.append((self.sql, self.parameters))
-                if "total_categorias" in self.sql:
-                    rows = [{"total_categorias": 1}]
-                elif "GROUP BY" in self.sql:
-                    rows = [{
-                        "valor": "Acúmulo de água",
-                        "acidentes": 1,
-                        "mortes": 1,
-                        "feridos": 1,
-                        "feridos_leves": 1,
-                        "feridos_graves": 0,
-                        "pessoas": 3,
-                        "ilesos": 1,
-                        "ignorados": 0,
-                        "veiculos": 2,
-                    }]
-                else:
-                    rows = [{
-                        "acidentes": 1,
-                        "mortes": 1,
-                        "feridos": 1,
-                        "feridos_leves": 1,
-                        "feridos_graves": 0,
-                        "pessoas": 3,
-                        "ilesos": 1,
-                        "ignorados": 0,
-                        "veiculos": 2,
-                    }]
+                rows = [{
+                    "valor": "Acúmulo de água",
+                    "acidentes": 1,
+                    "mortes": 1,
+                    "feridos": 1,
+                    "feridos_leves": 1,
+                    "feridos_graves": 0,
+                    "pessoas": 3,
+                    "ilesos": 1,
+                    "ignorados": 0,
+                    "veiculos": 2,
+                    "total_registros": 1,
+                    "total_categorias": 1,
+                }]
                 return types.SimpleNamespace(results=FakeRows(rows))
 
         database = types.SimpleNamespace(
             prepare=lambda sql: FakeStatement(sql)
         )
-        env = types.SimpleNamespace(DB=database)
+        env = fake_env(DB=database)
         client = self.worker.app.test_client()
         with (
             patch.object(self.worker, "load_summaries", return_value={}),
@@ -297,9 +311,106 @@ class WorkerAITests(unittest.TestCase):
         result = response.get_json()
         self.assertEqual(result["resultado"][0]["valor"], "Acúmulo de água")
         self.assertEqual(result["total_registros"], 1)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(result["total_categorias"], 1)
+        # Every scan counts against the D1 daily quota, so one query must be enough.
+        self.assertEqual(len(calls), 1)
         self.assertIn("ano = ?", calls[0][0])
         self.assertIn("uf_norm = ?", calls[0][0])
+
+    def test_errors_are_always_json_in_portuguese(self):
+        client = self.worker.app.test_client()
+        with (
+            patch.dict(self.worker.app.config, {"PROPAGATE_EXCEPTIONS": False}),
+            patch.object(self.worker, "load_summaries", side_effect=ZeroDivisionError),
+            self.assertLogs(self.worker.app.logger, level="ERROR"),
+        ):
+            unexpected = client.get("/api/stats_gerais")
+        for expected, response, message in (
+            (500, unexpected, "Erro interno"),
+            (404, client.get("/api/inexistente"), "não encontrado"),
+            (405, client.get("/api/analista/consulta"), "Método não permitido"),
+            (400, client.post("/api/analista/consulta", data="{", content_type="application/json"), "JSON"),
+            (413, client.post("/api/analista/consulta", json={"operacao": "x" * 20_000}), "tamanho"),
+        ):
+            with self.subTest(status=expected):
+                self.assertEqual(response.status_code, expected)
+                self.assertIn(message, response.get_json()["erro"])
+        self.assertIn("POST", client.get("/api/analista/consulta").headers["Allow"])
+
+    def test_pagination_rejects_unusual_digits_and_huge_numbers(self):
+        client = self.worker.app.test_client()
+        manifest = json.loads((RECORDS_DIR / "manifest.json").read_text(encoding="utf-8"))
+        with (
+            patch.object(self.worker, "load_record_manifest", return_value=manifest),
+            patch.object(self.worker, "load_summaries", return_value={}),
+        ):
+            for route, query in (("/api/registros", {}), ("/api/distribuicao", {"dimensao": "uf"})):
+                for page in ("²", "٣", "9" * 5000, "-1", "1.0"):
+                    with self.subTest(route=route, page=page[:5]):
+                        response = client.get(route, query_string={**query, "pagina": page})
+                        self.assertEqual(response.status_code, 400)
+                        self.assertIn("pagina", response.get_json()["erro"])
+
+    def test_detailed_queries_share_the_rate_limit_protection(self):
+        keys = []
+        limiter = types.SimpleNamespace(
+            limit=lambda options: keys.append(options["key"]) or types.SimpleNamespace(success=False)
+        )
+        client = self.worker.app.test_client()
+
+        def post(payload):
+            return client.post(
+                "/api/analista/consulta",
+                json=payload,
+                environ_overrides={
+                    "workers.env": fake_env(ANALYST_RATE_LIMITER=limiter),
+                    "HTTP_CF_CONNECTING_IP": "203.0.113.42",
+                },
+            )
+
+        self.assertEqual(post(DETAILED_QUERY).status_code, 429)
+        self.assertEqual(keys, ["consulta:203.0.113.42"])
+        summaries = json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
+        with patch.object(self.worker, "load_summaries", return_value=summaries):
+            self.assertEqual(post({"operacao": "consultar_resumo"}).status_code, 200)
+        self.assertEqual(len(keys), 1)
+
+    def test_binding_failures_become_temporary_errors(self):
+        client = self.worker.app.test_client()
+        question = "Qual causa teve mais acidentes com chuva na BR-116 em MG em 2023?"
+        env = fake_env(DB=types.SimpleNamespace(prepare=rejected))
+        cases = (
+            (503, "/api/analista/consulta", DETAILED_QUERY, None),
+            (503, "/api/analista/perguntar", {"pergunta": question}, "data_error"),
+            (502, "/api/analista/perguntar", {"pergunta": "Quantos acidentes em 2022?"}, "ai_error"),
+        )
+        for expected, route, payload, outcome in cases:
+            with (
+                self.subTest(route=route, status=expected),
+                patch.object(self.worker, "load_summaries", return_value={}),
+                self.assertLogs(self.worker.app.logger, level="INFO") as captured,
+            ):
+                response = client.post(
+                    route, json=payload, environ_overrides={"workers.env": env}
+                )
+                self.assertEqual(response.status_code, expected)
+                self.assertIn("indisponível", response.get_json()["erro"])
+                self.assertNotIn("quota", response.get_json()["erro"])
+                if outcome:
+                    self.assertIn(f'"outcome": "{outcome}"', captured.output[-1])
+
+    def test_analyst_event_reaches_the_log_as_one_json_line(self):
+        stream = io.StringIO()
+        with patch.object(self.worker, "load_summaries", return_value={}):
+            response = self.worker.app.test_client().post(
+                "/api/analista/perguntar",
+                json={"pergunta": "Quais os acidentes mais impactantes?"},
+                environ_overrides={"workers.env": fake_env(), "wsgi.errors": stream},
+            )
+        self.assertEqual(response.status_code, 200)
+        event = json.loads(stream.getvalue())
+        self.assertEqual(event["event"], "analyst_request")
+        self.assertEqual(event["outcome"], "esclarecimento")
 
     def test_common_filtered_cause_question_uses_deterministic_path(self):
         ai_calls = []

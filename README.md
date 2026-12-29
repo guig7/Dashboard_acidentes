@@ -82,7 +82,7 @@ Erros de API ou de carregamento do mapa são sinalizados na interface; os dados 
 
 ## API
 
-As rotas retornam JSON. Rotas que recebem filtros de ano/UF aceitam os anos de 2017 a 2024 e siglas válidas de UFs. Erros de validação e indisponibilidade de dados são devolvidos com uma mensagem no campo `erro`.
+As rotas retornam JSON. Rotas que recebem filtros de ano/UF aceitam os anos de 2017 a 2024 e siglas válidas de UFs. Os erros também são devolvidos em JSON, com uma mensagem no campo `erro`.
 
 | Rota | Função |
 |---|---|
@@ -98,7 +98,7 @@ As rotas retornam JSON. Rotas que recebem filtros de ano/UF aceitam os anos de 2
 | `GET /api/tabela_detalhada` | Recorte compacto de tabela mantido para compatibilidade. |
 | `GET /api/distribuicao` | Distribuição paginada por dimensão e métrica; aceita `ano`, `uf`, `dimensao`, `metrica`, `pagina` e `por_pagina`. |
 | `GET /api/registros` | Registros completos paginados; aceita `ano`, `uf`, `pagina` e `por_pagina`. |
-| `POST /api/analista/consulta` | Executa uma consulta determinística permitida, sem chamar um modelo de IA. |
+| `POST /api/analista/consulta` | Executa uma consulta determinística permitida, sem chamar um modelo de IA. Consultas detalhadas de registros têm limite de chamadas por IP. |
 | `GET /api/analista/status` | Informa se o analista com IA está habilitado e com os bindings necessários. |
 | `POST /api/analista/perguntar` | Interpreta uma pergunta com Workers AI e executa consultas determinísticas permitidas. |
 
@@ -118,7 +118,7 @@ O fluxo de uma pergunta é:
 2. A pergunta é enviada a `POST /api/analista/perguntar`. O Worker valida que há um texto e limita a pergunta a 500 caracteres.
 3. Perguntas comuns com interpretação inequívoca podem seguir uma rota determinística. Nas demais, Workers AI seleciona uma ou mais ferramentas de domínio — resumo, comparação de UFs, causas, série, distribuição, análise de registros ou recusa.
 4. O Worker valida os argumentos e calcula ou carrega os resultados dos JSONs preparados. O plano pode conter até cinco consultas, no máximo duas delas detalhadas.
-5. Para registros, `analisar_registros` combina filtros exatos em até dez campos, intervalos inclusivos de data ou km, agrupamento por campo ou amostra de linhas. É necessário informar ano ou UF e são devolvidos até dez grupos ou exemplos. Nesta implantação, o Worker executa consultas SQL fixas e parametrizadas no D1; em outros ambientes sem o binding `DB`, há um leitor JSON alternativo que limita cada busca a 40.000 registros. A API valida campos, tipos e limites antes de consultar qualquer origem. O modelo não escreve nem executa SQL.
+5. Para registros, `analisar_registros` combina filtros exatos em até dez campos, intervalos inclusivos de data ou km, agrupamento por campo ou amostra de linhas. É necessário informar ano ou UF e são devolvidos até dez grupos ou exemplos. Nesta implantação, o Worker executa consultas SQL fixas e parametrizadas no D1; em outros ambientes sem o binding `DB`, há um leitor JSON alternativo que limita cada busca a 40.000 registros. A API valida campos, tipos, rótulos conhecidos (como fase do dia e condição meteorológica) e limites antes de consultar qualquer origem. O modelo não escreve nem executa SQL.
 6. Quando a pergunta usa o planejamento por IA, um segundo passo de Workers AI redige a explicação somente a partir dos resultados. Rotas determinísticas usam uma resposta formatada pelos próprios dados. Em ambos os casos, a resposta não deve inventar números nem transformar associação em causalidade. Perguntas com termos vagos como “mais impactantes” pedem um critério antes da análise.
 7. A API devolve a resposta, as consultas, os filtros, os resultados e a fonte em campos separados. A interface mostra o texto e permite abrir os detalhes da consulta e da fonte.
 
@@ -126,7 +126,7 @@ Os filtros globais do dashboard não são aplicados automaticamente à pergunta:
 
 O modelo configurado é `@cf/zai-org/glm-4.7-flash`, vinculado pelo binding `AI`. As chamadas passam pelo AI Gateway `default`, que permite observar requisições, latência, erros e consumo e configurar recursos como cache e limites. O Gateway não altera o planejamento ou a qualidade das respostas do modelo. O recurso é controlado pela variável `ANALYST_AI_ENABLED` em `wrangler.jsonc`.
 
-O Worker limita a frequência das perguntas e registra métricas operacionais sem incluir o texto enviado nem o IP. Esse controle não é um teto global de consumo. A aplicação não armazena conversas. O AI Gateway fornece métricas próprias das chamadas roteadas por ele; confira as opções de retenção e coleta de conteúdo no painel antes de habilitar logs de payload. Consulte o [guia operacional](docs/operations.md) para detalhes de observabilidade e limites da plataforma.
+O Worker limita a frequência das perguntas e, em um contador separado, das consultas detalhadas feitas direto pela API. Ele também registra métricas operacionais sem incluir o texto enviado nem o IP. Esse controle não é um teto global de consumo. A aplicação não armazena conversas. O AI Gateway fornece métricas próprias das chamadas roteadas por ele; confira as opções de retenção e coleta de conteúdo no painel antes de habilitar logs de payload. Consulte o [guia operacional](docs/operations.md) para detalhes de observabilidade e limites da plataforma.
 
 ### Consultas detalhadas com Cloudflare D1
 
