@@ -1,3 +1,4 @@
+import contextlib
 import importlib
 import io
 import json
@@ -171,7 +172,7 @@ class WorkerAITests(unittest.TestCase):
                 "load_analytics_dimension",
                 side_effect=load_distribution,
             ),
-            self.assertLogs(self.worker.app.logger, level="INFO") as captured_logs,
+            contextlib.redirect_stdout(io.StringIO()) as output,
         ):
             response = self.worker.app.test_client().post(
                 "/api/analista/perguntar",
@@ -200,10 +201,9 @@ class WorkerAITests(unittest.TestCase):
         self.assertNotIn("Fonte:", payload["resposta"])
         self.assertIn("Dados PRF pré-processados", payload["fonte"])
         self.assertEqual(len(ai_calls), 2)
-        event_line = next(
-            line for line in captured_logs.output if '"event": "analyst_request"' in line
-        )
-        event = json.loads(event_line[event_line.index("{"):])
+        event_line = output.getvalue()
+        event = json.loads(event_line)
+        self.assertEqual(event["event"], "analyst_request")
         self.assertEqual(event["outcome"], "respondida")
         self.assertEqual(event["ai_calls"], 2)
         self.assertEqual(event["d1_queries"], 0)
@@ -388,7 +388,8 @@ class WorkerAITests(unittest.TestCase):
             with (
                 self.subTest(route=route, status=expected),
                 patch.object(self.worker, "load_summaries", return_value={}),
-                self.assertLogs(self.worker.app.logger, level="INFO") as captured,
+                self.assertLogs(self.worker.app.logger, level="ERROR"),
+                contextlib.redirect_stdout(io.StringIO()) as output,
             ):
                 response = client.post(
                     route, json=payload, environ_overrides={"workers.env": env}
@@ -397,18 +398,23 @@ class WorkerAITests(unittest.TestCase):
                 self.assertIn("indisponível", response.get_json()["erro"])
                 self.assertNotIn("quota", response.get_json()["erro"])
                 if outcome:
-                    self.assertIn(f'"outcome": "{outcome}"', captured.output[-1])
+                    self.assertEqual(json.loads(output.getvalue())["outcome"], outcome)
 
-    def test_analyst_event_reaches_the_log_as_one_json_line(self):
-        stream = io.StringIO()
-        with patch.object(self.worker, "load_summaries", return_value={}):
+    def test_analyst_event_is_one_json_line_apart_from_the_errors(self):
+        errors = io.StringIO()
+        with (
+            patch.object(self.worker, "load_summaries", return_value={}),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
             response = self.worker.app.test_client().post(
                 "/api/analista/perguntar",
                 json={"pergunta": "Quais os acidentes mais impactantes?"},
-                environ_overrides={"workers.env": fake_env(), "wsgi.errors": stream},
+                environ_overrides={"workers.env": fake_env(), "wsgi.errors": errors},
             )
         self.assertEqual(response.status_code, 200)
-        event = json.loads(stream.getvalue())
+        self.assertEqual(errors.getvalue(), "")
+        self.assertEqual(output.getvalue().count("\n"), 1)
+        event = json.loads(output.getvalue())
         self.assertEqual(event["event"], "analyst_request")
         self.assertEqual(event["outcome"], "esclarecimento")
 

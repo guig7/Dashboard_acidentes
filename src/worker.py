@@ -1,11 +1,9 @@
 """Cloudflare Worker entry point for the PRF dashboard."""
 
 import json
-import logging
 import time
 
 from flask import Flask, Response, abort, jsonify, request
-from flask.logging import default_handler
 from js import Object
 from pyodide.ffi import JsException, run_sync, to_js
 from werkzeug.exceptions import HTTPException
@@ -35,9 +33,6 @@ from record_queries import (
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
-# Without an explicit level Flask drops INFO, and the analyst events never reach the logs.
-app.logger.setLevel(logging.INFO)
-default_handler.setFormatter(logging.Formatter("%(message)s"))
 _summary_cache = None
 _record_manifest_cache = None
 
@@ -335,7 +330,8 @@ def perguntar_analista():
         ray_id = request.headers.get("CF-Ray")
         if ray_id:
             event["ray_id"] = ray_id
-        app.logger.info(json.dumps(event, ensure_ascii=False, sort_keys=True))
+        # app.logger drops INFO, and the runtime reports what goes to stderr as an error.
+        print(json.dumps(event, ensure_ascii=False, sort_keys=True), flush=True)
 
     def infer(options):
         inference_started_at = time.perf_counter()
