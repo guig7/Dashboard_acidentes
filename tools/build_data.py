@@ -178,6 +178,13 @@ def parse_accident_dates(values):
     return pd.to_datetime(values.map(parsed), errors="coerce")
 
 
+def parse_decimal(values):
+    """Read numbers that the source may write with a decimal comma."""
+    return pd.to_numeric(
+        values.astype(str).str.strip().str.replace(",", "."), errors="coerce"
+    )
+
+
 def check_dates_against_weekdays(dates, weekdays):
     """Stop the build when the dates contradict the weekday recorded by the PRF.
 
@@ -502,11 +509,10 @@ def main():
         "ignorados", "feridos", "veiculos",
     ):
         frame[column] = pd.to_numeric(frame[column], errors="coerce").fillna(0).astype(int)
-    for column in ("latitude", "longitude"):
-        frame[column] = pd.to_numeric(frame[column].astype(str).str.strip().str.replace(",", "."), errors="coerce")
+    for column in ("latitude", "longitude", "km"):
+        frame[column] = parse_decimal(frame[column])
     frame["uf"] = frame["uf"].astype("string").fillna("").str.upper()
     frame["br"] = frame["br"].astype("string").fillna("").map(normalize_br)
-    frame["km"] = pd.to_numeric(frame["km"], errors="coerce")
     for column in ANALYTIC_DIMENSIONS:
         if column in {"uf", "br", "hora", "ano", "mes"}:
             continue

@@ -10,6 +10,7 @@ from src.data_schema import ANALYTIC_DIMENSIONS, ANALYTIC_METRICS, RECORD_COLUMN
 from tools.build_data import (
     check_dates_against_weekdays,
     parse_accident_dates,
+    parse_decimal,
     write_analytics,
     write_record_assets,
 )
@@ -113,6 +114,11 @@ class BuildDataTests(unittest.TestCase):
                 manifest["particoes"][0]["caminho"],
                 "year_2017/uf_AC",
             )
+
+    def test_decimal_comma_is_read_as_a_number(self):
+        parsed = parse_decimal(pd.Series(["12,5", "12.5", " 7 ", "", None]))
+        self.assertEqual(parsed.dropna().tolist(), [12.5, 12.5, 7.0])
+        self.assertEqual(int(parsed.isna().sum()), 2)
 
     def test_build_stops_when_dates_contradict_the_recorded_weekday(self):
         source = pd.Series(["03/08/2017", "1/23/17", "12/31/17"])
