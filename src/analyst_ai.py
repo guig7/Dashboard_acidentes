@@ -21,6 +21,7 @@ from analyst_queries import (
 )
 from data_schema import (
     RECORD_FIELD_DESCRIPTIONS,
+    RECORD_FIELD_VALUES,
     RECORD_FILTER_FIELDS,
     RECORD_FLOAT_FIELDS,
     RECORD_GROUPABLE_FIELDS,
@@ -51,10 +52,21 @@ for _field in sorted(RECORD_FILTER_FIELDS):
         "type": _field_type,
         "description": RECORD_FIELD_DESCRIPTIONS[_field],
     }
+    if _field in RECORD_FIELD_VALUES:
+        _RECORD_FILTER_PROPERTIES[_field]["enum"] = list(RECORD_FIELD_VALUES[_field])
 
 _REFUSAL_REASONS = {
     "fora_do_escopo": "Não consigo responder a essa pergunta com as consultas disponíveis no painel.",
     "previsao_futura": "O painel contém registros históricos e não permite prever acidentes futuros.",
+    "fora_do_periodo": (
+        "O painel reúne registros de 2017 a 2024. Ele não tem dados de outros anos nem faz "
+        "previsões."
+    ),
+    "causalidade": (
+        "Os registros mostram quantos acidentes ocorreram e as causas registradas, mas não "
+        "permitem explicar por que eles aconteceram. Você pode perguntar, por exemplo, quais "
+        "causas registradas são mais frequentes em um ano ou UF."
+    ),
     "sem_denominador_de_exposicao": "O painel não contém dados de exposição ao tráfego para calcular risco por veículo ou distância.",
     "dados_insuficientes": "Não encontrei dados suficientes no painel para responder a essa pergunta.",
     "recorte_amplo": (
@@ -62,6 +74,55 @@ _REFUSAL_REASONS = {
         "maiores, especifique ambos."
     ),
 }
+_CLARIFICATIONS = {
+    "impactantes": (
+        "O que você quer dizer com ‘mais impactantes’: mais acidentes, mais mortes, "
+        "maior taxa de severidade ou maior variação ao longo dos anos? Refaça a pergunta "
+        "com o critério escolhido."
+    ),
+    "perigo": (
+        "O painel não mede perigo, porque não tem o volume de tráfego. É possível comparar "
+        "o total de acidentes, o total de mortes ou a taxa de severidade (mortes por "
+        "acidente). Refaça a pergunta com o critério escolhido."
+    ),
+}
+
+# Patterns below run on the question without accents and in lowercase.
+_FUTURE_TERMS = re.compile(
+    r"\b(?:prev(?:er|eja|ejam|isao|isoes)|projec(?:ao|oes)|amanha|futur[oa]s?"
+    r"|proxim[oa]s? (?:\w+ )?(?:dias?|semanas?|mes(?:es)?|anos?)"
+    r"|(?:ano|mes|semana) que vem|havera|ocorrerao|acontecerao|morrerao"
+    r"|(?:vai|vao) (?:ter|haver|ocorrer|acontecer|morrer))\b"
+)
+_EXPOSURE_TERMS = re.compile(r"\b(?:riscos?|probabilidades?|chances?)\b")
+_CAUSALITY_TERMS = re.compile(r"^\W*porque\b|\bpor que\b(?! causas?\b)")
+_IMPACT_TERMS = re.compile(r"\bimpactantes?\b")
+_DANGER_TERMS = re.compile(r"\b(?:perigos[oa]s?|pior(?:es)?)\b")
+_CRITERION_TERMS = re.compile(
+    r"\b(?:mort\w*|obitos?|fata(?:l|is)|ferid\w*|severidade|variacao|numero|quantidade"
+    r"|tota(?:l|is)|em acidentes)\b"
+)
+_YEAR = re.compile(
+    r"(?<!km )(?<!mais de )(?<!menos de )(?<!acima de )(?<!abaixo de )\b(?:19|20)\d{2}\b"
+    r"(?! (?:acidentes|mort\w*|obitos|ferid\w*|pessoas|veiculos|registros|ocorrencias|casos)\b)"
+)
+_FULL_PERIOD = re.compile(
+    r"\b(?:(?:de|entre|desde) 2017 (?:a|e|ate) 2024|2017 ?(?:a|ate|[-–]) ?2024)\b"
+)
+_STATE_FILTER = re.compile(rf"\b(?:em|no|na) ({'|'.join(_STATE_ENUM).lower()})\b")
+_ROAD_FILTER = re.compile(r"\bbr ?-? ?(\d{1,3})\b")
+# Words that add no filter to a cause ranking. Any other word means that the question
+# has something these fixed queries would silently ignore.
+_NEUTRAL_WORDS = frozenset(
+    """
+    a ao aos as com da das de do dos em na nas no nos o os que
+    aparecem apresentam esta estao foi foram ha houve sao tem teve tiveram
+    acidente acidentes associada associadas causa causas maior maiores mais morte mortes
+    mortos numero obito obitos principais principal quais qual quantidade ranking
+    registrada registradas total
+    base brasil dados painel periodo prf rodovias federais todo
+    """.split()
+)
 
 _TOOL_DEFINITIONS = [
     {
@@ -284,8 +345,9 @@ _SYSTEM_PROMPT = (
     "Campos da base: "
     f"{_RECORD_FIELD_GUIDE}. "
     "Contagens históricas não demonstram causalidade nem justificam alertas operacionais. "
-    "Use recusar_pergunta para previsões futuras, risco sem denominador de exposição, "
-    "ou perguntas sem suporte nos dados. Corrija mentalmente erros ortográficos simples "
+    "Use recusar_pergunta para previsões futuras, anos fora de 2017 a 2024, risco sem "
+    "denominador de exposição, explicações de por que acidentes acontecem ou perguntas sem "
+    "suporte nos dados. Corrija mentalmente erros ortográficos simples "
     "da pergunta quando o contexto for inequívoco, como 'cilma' para 'clima'. Preserve "
     "os rótulos dos dados como registrados e não tente adivinhar texto ilegível. "
     "Não misture recusar_pergunta com consultas. "
@@ -309,6 +371,12 @@ _ANSWER_SYSTEM_PROMPT = (
     "categorias tiverem sido retornadas. "
     "Cite o recorte temporal, mas não cite a fonte na resposta; ela "
     "fica disponível separadamente nos detalhes da consulta."
+)
+
+_NO_RECORDS_ANSWER = (
+    "Não encontrei registros com esses filtros. A busca compara os rótulos como estão na "
+    "base, então o termo da pergunta pode ter sido registrado de outra forma. Confira os "
+    "filtros usados nos detalhes da consulta."
 )
 
 
@@ -444,6 +512,8 @@ def analyze_question(
         answer = _format_cause_death_ranking(consultations[0])
     elif fast_path and fast_path[0] == "analisar_registros":
         answer = _format_filtered_cause_ranking(consultations[0])
+    elif len(consultations) == 1 and consultations[0].get("total_registros") == 0:
+        answer = _NO_RECORDS_ANSWER
     else:
         answer_response = infer(build_answer_options(question, consultations))
         answer = _parse_answer_text(answer_response)
@@ -477,83 +547,71 @@ def analyze_question(
 def _resolve_common_question(
     question: str,
 ) -> tuple[str, Mapping[str, object]] | tuple[str, str] | None:
+    """Answer without the model only when every word of the question was understood."""
     normalized = _normalize_question(question)
-    if re.search(r"\bimpactantes?\b", normalized):
+    unsupported = _find_unsupported_request(normalized)
+    if unsupported is not None:
+        return unsupported
+
+    asks_about_deaths = bool(re.search(r"\b(?:mort\w*|obitos?)\b", normalized))
+    if not re.search(r"\bcausas?\b", normalized) or not re.search(
+        r"\b(?:mais|maior(?:es)?|principa(?:l|is)|ranking)\b", normalized
+    ):
+        return None
+
+    remaining = _FULL_PERIOD.sub(" ", normalized)
+    years = _YEAR.findall(remaining)
+    states = _STATE_FILTER.findall(remaining)
+    roads = _ROAD_FILTER.findall(remaining)
+    asks_about_rain = "chuva" in remaining
+    for pattern in (_YEAR, _STATE_FILTER, _ROAD_FILTER, re.compile("chuva")):
+        remaining = pattern.sub(" ", remaining, count=1)
+    if not _NEUTRAL_WORDS.issuperset(re.findall(r"\w+", remaining)):
+        return None
+
+    if asks_about_rain and years and states and roads:
         return (
-            "esclarecimento",
-            "O que você quer dizer com ‘mais impactantes’: mais acidentes, mais mortes, "
-            "maior taxa de severidade ou maior variação ao longo dos anos?",
+            "analisar_registros",
+            {
+                "ano": int(years[0]),
+                "uf": states[0].upper(),
+                "filtros": {"br": roads[0], "condicao_metereologica": "Chuva"},
+                "agrupar_por": "causa_acidente",
+                "metrica": "mortes" if asks_about_deaths else "acidentes",
+                "limite": 5 if re.search(r"\bcausas\b", normalized) else 1,
+            },
         )
+    if asks_about_deaths and not (asks_about_rain or states or roads):
+        arguments: dict[str, object] = {
+            "dimensao": "causa_acidente",
+            "metrica": "mortes",
+            "pagina": 1,
+            "por_pagina": 5,
+        }
+        if years:
+            arguments["ano"] = int(years[0])
+        return ("consultar_distribuicao", arguments)
+    return None
 
-    asks_for_causes = re.search(r"\bcausas?\b", normalized)
-    asks_about_deaths = re.search(r"\b(mort\w*|fatal\w*)\b", normalized)
-    asks_for_ranking = re.search(
-        r"\b(mais|maior\w*|principa\w*|ranking|top)\b", normalized
-    )
 
-    # Common filtered cause ranking: execute exactly one grouped query. Keep it
-    # deterministic so the model cannot decline or drop one of the explicit filters.
-    if asks_for_causes and asks_for_ranking:
-        year_matches = re.findall(r"\b20(?:1[7-9]|2[0-4])\b", normalized)
-        state_match = re.search(
-            r"\b(?:em|no|na)\s+(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)\b",
-            question,
-            re.IGNORECASE,
-        )
-        road_match = re.search(r"\bBR\s*[- ]?\s*(\d{1,3})\b", question, re.IGNORECASE)
-        if (
-            len(set(year_matches)) == 1
-            and state_match
-            and road_match
-            and re.search(r"\bchuva\b", normalized)
-        ):
-            return (
-                "analisar_registros",
-                {
-                    "ano": int(year_matches[0]),
-                    "uf": state_match.group(1).upper(),
-                    "filtros": {
-                        "br": road_match.group(1),
-                        "condicao_metereologica": "Chuva",
-                    },
-                    "agrupar_por": "causa_acidente",
-                    "metrica": "mortes" if asks_about_deaths else "acidentes",
-                    "limite": 1,
-                },
-            )
-
-    if not (asks_for_causes and asks_about_deaths and asks_for_ranking):
-        return None
-
-    # Preserve an explicit single year. Multi-year spans outside the full dataset
-    # and explicit UF filters continue through the planner.
-    years = re.findall(r"\b20(?:1[7-9]|2[0-4])\b", normalized)
-    full_period = bool(re.search(r"2017\s*(?:a|e|ate|[-–])\s*2024", normalized))
-    explicit_uf_code = re.search(
-        r"\b(?:AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)\b",
-        question,
-    )
-    if len(set(years)) > 1 and not full_period:
-        return None
-    explicit_uf_name = re.search(
-        r"\b(?:em|no|na)\s+(?:ac|al|ap|am|ba|ce|df|es|go|ma|mt|ms|mg|pa|pb|pr|pe|pi|rj|rn|rs|ro|rr|sc|sp|se|to|acre|alagoas|amapa|amazonas|bahia|ceara|distrito federal|espirito santo|goias|maranhao|mato grosso|mato grosso do sul|minas gerais|para|paraiba|parana|pernambuco|piaui|rio de janeiro|rio grande do norte|rio grande do sul|rondonia|roraima|santa catarina|sao paulo|sergipe|tocantins)\b",
-        normalized,
-    )
-    if explicit_uf_code or explicit_uf_name:
-        return None
-
-    arguments: dict[str, object] = {
-        "dimensao": "causa_acidente",
-        "metrica": "mortes",
-        "pagina": 1,
-        "por_pagina": 5,
-    }
-    if len(set(years)) == 1:
-        arguments["ano"] = int(years[0])
-    return (
-        "consultar_distribuicao",
-        arguments,
-    )
+def _find_unsupported_request(
+    normalized: str,
+) -> tuple[str, Mapping[str, object]] | tuple[str, str] | None:
+    """Refuse or ask for a criterion before the model can guess an answer."""
+    if _FUTURE_TERMS.search(normalized):
+        return ("recusar_pergunta", {"motivo": "previsao_futura"})
+    if any(not 2017 <= int(year) <= 2024 for year in _YEAR.findall(normalized)):
+        return ("recusar_pergunta", {"motivo": "fora_do_periodo"})
+    if _EXPOSURE_TERMS.search(normalized):
+        return ("recusar_pergunta", {"motivo": "sem_denominador_de_exposicao"})
+    if _CAUSALITY_TERMS.search(normalized):
+        return ("recusar_pergunta", {"motivo": "causalidade"})
+    if not _CRITERION_TERMS.search(normalized):
+        if _IMPACT_TERMS.search(normalized):
+            return ("esclarecimento", _CLARIFICATIONS["impactantes"])
+        if _DANGER_TERMS.search(normalized):
+            return ("esclarecimento", _CLARIFICATIONS["perigo"])
+    return None
 
 
 def _normalize_question(question: str) -> str:
@@ -561,21 +619,27 @@ def _normalize_question(question: str) -> str:
     return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
+def _format_count(value: object, singular: str, plural: str) -> str:
+    return f"{value:,}".replace(",", ".") + f" {singular if value == 1 else plural}"
+
+
+def _format_cause_rows(rows: object, metric: str) -> list[str]:
+    if not isinstance(rows, list):
+        return []
+    names = ("morte", "mortes") if metric == "mortes" else ("acidente", "acidentes")
+    return [
+        f"{row['valor']} ({_format_count(row[metric], *names)})"
+        for row in rows
+        if isinstance(row, Mapping)
+        and isinstance(row.get("valor"), str)
+        and isinstance(row.get(metric), int)
+    ]
+
+
 def _format_cause_death_ranking(
     consultation: Mapping[str, object],
 ) -> str:
-    rows = consultation.get("resultado")
-    if not isinstance(rows, list) or not rows:
-        return _REFUSAL_REASONS["dados_insuficientes"]
-
-    formatted = []
-    for row in rows:
-        if not isinstance(row, Mapping):
-            continue
-        label = row.get("valor")
-        deaths = row.get("mortes")
-        if isinstance(label, str) and isinstance(deaths, int) and not isinstance(deaths, bool):
-            formatted.append(f"{label}: {format(deaths, ',').replace(',', '.')}")
+    formatted = _format_cause_rows(consultation.get("resultado"), "mortes")
     if not formatted:
         return _REFUSAL_REASONS["dados_insuficientes"]
 
@@ -590,42 +654,24 @@ def _format_cause_death_ranking(
 
 
 def _format_filtered_cause_ranking(consultation: Mapping[str, object]) -> str:
-    filters = consultation.get("filtros")
-    if not isinstance(filters, Mapping):
-        return _REFUSAL_REASONS["dados_insuficientes"]
-    year = filters.get("ano")
-    state = filters.get("uf")
-    record_filters = filters.get("filtros")
-    if not isinstance(record_filters, Mapping):
-        return _REFUSAL_REASONS["dados_insuficientes"]
-    road = record_filters.get("br")
-    weather = record_filters.get("condicao_metereologica")
-    metric = filters.get("metrica")
-    rows = consultation.get("resultado")
+    filters = cast(Mapping[str, object], consultation["filtros"])
+    record_filters = cast(Mapping[str, object], filters["filtros"])
+    scope = f"em {filters['ano']}, em {filters['uf']}, na BR-{record_filters['br']}, com chuva"
+    deaths = filters["metrica"] == "mortes"
+    formatted = _format_cause_rows(
+        consultation.get("resultado"), "mortes" if deaths else "acidentes"
+    )
+    if not formatted:
+        return f"Não encontrei registros para o recorte: {scope}."
 
-    scope = []
-    if isinstance(year, int):
-        scope.append(f"em {year}")
-    if isinstance(state, str):
-        scope.append(f"em {state}")
-    if isinstance(road, str):
-        scope.append(f"na BR-{road}")
-    if isinstance(weather, str):
-        scope.append(f"com condição registrada como {weather.casefold()}")
-    scope_text = ", ".join(scope)
-
-    if not isinstance(rows, list) or not rows:
-        return f"Não encontrei registros para o recorte: {scope_text}."
-    row = rows[0]
-    if not isinstance(row, Mapping) or not isinstance(row.get("valor"), str):
-        return _REFUSAL_REASONS["dados_insuficientes"]
-    value = row.get(metric) if isinstance(metric, str) else None
-    if isinstance(value, bool) or not isinstance(value, int):
-        return _REFUSAL_REASONS["dados_insuficientes"]
-    metric_label = "mortes" if metric == "mortes" else "acidentes"
+    criterion = "com mais mortes" if deaths else "mais frequente"
+    if len(formatted) == 1:
+        ranking = f"a causa registrada {criterion} foi {formatted[0]}"
+    else:
+        plural = "com mais mortes" if deaths else "mais frequentes"
+        ranking = f"as causas registradas {plural} foram: {'; '.join(formatted)}"
     return (
-        f"Para o recorte {scope_text}, a causa registrada mais frequente foi "
-        f"{row['valor']}, associada a {format(value, ',').replace(',', '.')} {metric_label}. "
+        f"Para o recorte {scope}, {ranking}. "
         "A contagem descreve os registros e não demonstra causalidade."
     )
 
@@ -704,6 +750,7 @@ def _refusal(reason: str) -> dict[str, object]:
         "motivo": reason,
         "consulta": None,
         "resultado": None,
+        "consultas": [],
         "fonte": SOURCE,
     }
 

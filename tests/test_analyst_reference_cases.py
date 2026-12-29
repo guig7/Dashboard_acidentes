@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from analyst_queries import SOURCE, execute_query
-from record_queries import query_records
+from record_queries import analyze_records, query_records
 
 
 FIXTURE_PATH = ROOT / "tests" / "fixtures" / "analyst_questions.json"
@@ -21,6 +21,7 @@ class AnalystReferenceCasesTests(unittest.TestCase):
     def setUpClass(cls):
         cls.fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
         cls.summaries = json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
+        cls.manifest = json.loads(RECORD_MANIFEST_PATH.read_text(encoding="utf-8"))
 
     def test_reference_case_ids_are_unique(self):
         case_ids = [case["id"] for case in self.fixture["cases"]]
@@ -44,6 +45,7 @@ class AnalystReferenceCasesTests(unittest.TestCase):
                         **expected["parameters"],
                     },
                     distribution_loader=self._load_distribution,
+                    record_analyzer=self._analyze_records,
                 )
 
                 self.assertEqual(result["operacao"], expected["operation"])
@@ -51,7 +53,7 @@ class AnalystReferenceCasesTests(unittest.TestCase):
                 self.assertEqual(result["fonte"], SOURCE)
 
     def test_summaries_analytics_and_record_manifest_cover_all_source_rows(self):
-        manifest = json.loads(RECORD_MANIFEST_PATH.read_text(encoding="utf-8"))
+        manifest = self.manifest
         analytics = json.loads((ANALYTICS_DIR / "all.json").read_text(encoding="utf-8"))
         weather = analytics["dimensoes"]["condicao_metereologica"]
         stats = self.summaries["all"]["stats_gerais"]
@@ -61,9 +63,7 @@ class AnalystReferenceCasesTests(unittest.TestCase):
             None,
             1,
             1,
-            lambda path: json.loads(
-                (RECORD_MANIFEST_PATH.parent / path).read_text(encoding="utf-8")
-            ),
+            self._load_record_chunk,
         )
 
         self.assertEqual(manifest["total_registros"], 547347)
@@ -86,6 +86,7 @@ class AnalystReferenceCasesTests(unittest.TestCase):
         unsupported_cases = [
             case for case in self.fixture["cases"]
             if not case["expected"]["supported"]
+            and case["expected"].get("status") != "esclarecimento"
         ]
         self.assertGreaterEqual(len(unsupported_cases), 2)
 
@@ -99,6 +100,13 @@ class AnalystReferenceCasesTests(unittest.TestCase):
                     expected.get("reason"),
                 )
                 self.assertTrue(expected.get("reason"))
+
+    @staticmethod
+    def _load_record_chunk(path):
+        return json.loads((RECORD_MANIFEST_PATH.parent / path).read_text(encoding="utf-8"))
+
+    def _analyze_records(self, query):
+        return analyze_records(self.manifest, query, self._load_record_chunk)
 
     @staticmethod
     def _load_distribution(year, state, dimension):

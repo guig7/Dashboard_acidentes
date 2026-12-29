@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -15,6 +16,7 @@ from analyst_ai import (
     MAX_RECORD_TOOL_CALLS,
     MAX_TOOL_CALLS,
     TOOLS,
+    _resolve_common_question,
     analyze_question,
     build_answer_options,
     build_inference_options,
@@ -23,12 +25,14 @@ from analyst_ai import (
 )
 from analyst_queries import SOURCE
 from data_schema import RECORD_FILTER_FIELDS
-from record_queries import RecordScopeError
+from record_queries import RecordScopeError, analyze_records
 
 
 FIXTURE_PATH = ROOT / "tests" / "fixtures" / "analyst_questions.json"
 SUMMARY_PATH = ROOT / "public" / "data" / "summary.json"
 ANALYTICS_DIR = ROOT / "public" / "data" / "analytics"
+RECORDS_DIR = ROOT / "public" / "data" / "records"
+SCRIPT_PATH = ROOT / "static" / "script.js"
 
 
 class AnalystAITests(unittest.TestCase):
@@ -82,6 +86,8 @@ class AnalystAITests(unittest.TestCase):
 
     def test_reference_cases_flow_through_mocked_tool_calls(self):
         for case in self.fixture["cases"]:
+            if case.get("route") == "deterministica":
+                continue
             with self.subTest(case=case["id"]):
                 expected = case["expected"]
                 model_response = {
@@ -112,6 +118,7 @@ class AnalystAITests(unittest.TestCase):
                     self.summaries,
                     infer,
                     distribution_loader=self._load_distribution,
+                    record_analyzer=self._analyze_records,
                 )
 
                 if expected["supported"]:
@@ -383,9 +390,113 @@ class AnalystAITests(unittest.TestCase):
                 },
             )
 
+    def test_unambiguous_reference_cases_never_reach_the_model(self):
+        cases = [
+            case for case in self.fixture["cases"] if case.get("route") == "deterministica"
+        ]
+        self.assertGreaterEqual(len(cases), 10)
+        for case in cases:
+            with self.subTest(case=case["id"]):
+                expected = case["expected"]
+                result = analyze_question(
+                    case["question"],
+                    self.summaries,
+                    lambda _options: self.fail("A pergunta não deveria chegar ao modelo."),
+                    distribution_loader=self._load_distribution,
+                    record_analyzer=self._analyze_records,
+                )
+                self.assertTrue(result["resposta"])
+                self.assertEqual(result.get("motivo"), expected.get("reason"))
+                if expected["supported"]:
+                    self.assertEqual(result["status"], "respondida")
+                    self.assertEqual(result["resultado"], expected["result"])
+                    self.assertIn(expected["result"][0]["valor"], result["resposta"])
+                    self.assertIn("causalidade", result["resposta"])
+                else:
+                    self.assertEqual(result["status"], expected.get("status", "recusada"))
+                    self.assertEqual(result["consultas"], [])
+
+    def test_fixed_queries_never_ignore_part_of_the_question(self):
+        for question in (
+            "Quais as principais causas de mortes na BR-101 em 2022?",
+            "Quais as principais causas de mortes à noite?",
+            "Quais as principais causas de mortes no Nordeste?",
+            "Quais as principais causas de mortes em Curitiba em 2023?",
+            "Quais causas tiveram mais mortes em 2017 e 2024?",
+            "Quais as 3 principais causas de mortes em 2023?",
+            "Qual a causa com mais mortes e qual o estado com mais acidentes?",
+            "Qual causa teve mais acidentes sem chuva na BR-116 em MG em 2023?",
+            "Qual causa teve mais acidentes com chuva na BR-116 em MG em janeiro de 2023?",
+            "Qual causa teve mais acidentes com chuva na BR-116 em MG e em SP em 2023?",
+            "Qual causa teve mais feridos com chuva na BR-116 em MG em 2023?",
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(_resolve_common_question(question))
+
+    def test_questions_the_data_cannot_answer_are_refused_before_the_model(self):
+        for question, reason in (
+            ("Quantos acidentes haverá amanhã?", "previsao_futura"),
+            ("Quantas mortes teremos no próximo ano?", "previsao_futura"),
+            ("Quais as principais causas de mortes em 2010?", "fora_do_periodo"),
+            ("Compare os acidentes de 2024 e 2025.", "fora_do_periodo"),
+            ("Qual a probabilidade de morrer na BR-116?", "sem_denominador_de_exposicao"),
+            ("Porque morre tanta gente em Minas Gerais?", "causalidade"),
+            ("Os acidentes caíram em 2020 por quê?", "causalidade"),
+        ):
+            with self.subTest(question=question):
+                result = analyze_question(
+                    question,
+                    self.summaries,
+                    lambda _options: self.fail("A pergunta não deveria chegar ao modelo."),
+                )
+                self.assertEqual(result["status"], "recusada")
+                self.assertEqual(result["motivo"], reason)
+
+    def test_supported_questions_are_not_refused_before_the_model(self):
+        suggestions = re.search(
+            r"ANALYST_SUGGESTION_GROUPS = \[(.*?)\n\];",
+            SCRIPT_PATH.read_text(encoding="utf-8"),
+            re.DOTALL,
+        )[1]
+        questions = re.findall(r"'([^']+)'", suggestions)
+        self.assertEqual(len(questions), 15)
+        for question in (
+            *questions,
+            "Qual será a causa mais comum em 2023?",
+            "Será que MG teve mais acidentes que SP em 2022?",
+            "Quais municípios tiveram mais de 2000 acidentes?",
+            "Quais municípios passaram de mais de 2000 para menos de 1000 acidentes?",
+            "Quantos acidentes houve em 2023? Pergunto porque é para um trabalho.",
+            "Quantos acidentes houve próximos ao km 2010 da BR-116 em 2023?",
+            "Qual o pior estado em número de mortes em 2023?",
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(_resolve_common_question(question))
+
+    def test_empty_detailed_search_is_not_reported_as_a_real_zero(self):
+        plan = {"tool_calls": [{"name": "analisar_registros", "arguments": {
+            "ano": 2023,
+            "uf": "AC",
+            "filtros": {"causa_acidente": "Excesso de velocidade"},
+            "agrupar_por": "municipio",
+        }}]}
+
+        def infer(options):
+            self.assertIn("tools", options)
+            return plan
+
+        result = analyze_question(
+            "Quais municípios do Acre tiveram acidentes por excesso de velocidade em 2023?",
+            self.summaries,
+            infer,
+            record_analyzer=self._analyze_records,
+        )
+        self.assertEqual(result["consultas"][0]["total_registros"], 0)
+        self.assertIn("registrado de outra forma", result["resposta"])
+
     def test_refusal_tool_never_returns_model_generated_text(self):
         result = analyze_question(
-            "Preveja os acidentes de amanhã",
+            "Quantos acidentes teremos daqui a dez anos?",
             self.summaries,
             lambda _options: {
                 "choices": [{
@@ -476,6 +587,13 @@ class AnalystAITests(unittest.TestCase):
         self.assertIn("não demonstra causalidade", result["resposta"])
 
     @staticmethod
+    def _analyze_records(query):
+        def load(path):
+            return json.loads((RECORDS_DIR / path).read_text(encoding="utf-8"))
+
+        return analyze_records(load("manifest.json"), query, load)
+
+    @staticmethod
     def _load_distribution(year, state, dimension):
         parts = []
         if year is not None:
@@ -489,7 +607,7 @@ class AnalystAITests(unittest.TestCase):
     def test_refusal_tool_rejects_model_generated_fields(self):
         with self.assertRaises(AnalystAIError):
             analyze_question(
-                "Preveja os acidentes de amanhã",
+                "Quantos acidentes teremos daqui a dez anos?",
                 self.summaries,
                 lambda _options: {
                     "choices": [{

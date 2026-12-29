@@ -404,6 +404,788 @@
         },
         "reason": "previsao_futura"
       }
+    },
+    {
+      "id": "mortes-2021-com-erro-de-digitacao",
+      "question": "quantas mortes ouve nas rodovias federais em 2021",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_resumo",
+        "parameters": {
+          "ano": 2021,
+          "metrica": "mortes"
+        },
+        "result": {
+          "mortes": 5397
+        }
+      }
+    },
+    {
+      "id": "acidentes-santa-catarina-2019",
+      "question": "Total de acidentes registrados em Santa Catarina no ano de 2019",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_resumo",
+        "parameters": {
+          "ano": 2019,
+          "uf": "SC",
+          "metrica": "acidentes"
+        },
+        "result": {
+          "acidentes": 8432
+        }
+      }
+    },
+    {
+      "id": "feridos-graves-rs-2022",
+      "question": "Quantas pessoas ficaram gravemente feridas no RS em 2022?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_resumo",
+        "parameters": {
+          "ano": 2022,
+          "uf": "RS",
+          "metrica": "feridos_graves"
+        },
+        "result": {
+          "feridos_graves": 1123
+        }
+      }
+    },
+    {
+      "id": "mortes-bahia-ano-a-ano",
+      "question": "Como variaram as mortes na Bahia ano a ano?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_serie",
+        "parameters": {
+          "uf": "BA",
+          "metrica": "mortes"
+        },
+        "result": [
+          {
+            "ano": 2017,
+            "valor": 594
+          },
+          {
+            "ano": 2018,
+            "valor": 456
+          },
+          {
+            "ano": 2019,
+            "valor": 477
+          },
+          {
+            "ano": 2020,
+            "valor": 507
+          },
+          {
+            "ano": 2021,
+            "valor": 500
+          },
+          {
+            "ano": 2022,
+            "valor": 529
+          },
+          {
+            "ano": 2023,
+            "valor": 564
+          },
+          {
+            "ano": 2024,
+            "valor": 524
+          }
+        ]
+      }
+    },
+    {
+      "id": "acidentes-mg-sp-pr-2024",
+      "question": "MG, SP ou PR: quem registrou mais acidentes em 2024?",
+      "expected": {
+        "supported": true,
+        "operation": "comparar_estados",
+        "parameters": {
+          "ano": 2024,
+          "ufs": [
+            "MG",
+            "SP",
+            "PR"
+          ],
+          "metrica": "acidentes"
+        },
+        "result": [
+          {
+            "uf": "MG",
+            "valor": 7597
+          },
+          {
+            "uf": "SP",
+            "valor": 4035
+          },
+          {
+            "uf": "PR",
+            "valor": 6213
+          }
+        ]
+      }
+    },
+    {
+      "id": "municipios-mg-2023",
+      "question": "Quais são os cinco municípios de MG com mais acidentes em 2023?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "ano": 2023,
+          "uf": "MG",
+          "dimensao": "municipio",
+          "metrica": "acidentes",
+          "por_pagina": 5
+        },
+        "result": [
+          {
+            "valor": "BETIM",
+            "acidentes": 623,
+            "mortes": 20,
+            "feridos": 690,
+            "feridos_leves": 587,
+            "feridos_graves": 103,
+            "pessoas": 1494,
+            "ilesos": 626,
+            "ignorados": 173,
+            "veiculos": 1209
+          },
+          {
+            "valor": "UBERABA",
+            "acidentes": 399,
+            "mortes": 21,
+            "feridos": 526,
+            "feridos_leves": 407,
+            "feridos_graves": 119,
+            "pessoas": 1051,
+            "ilesos": 359,
+            "ignorados": 198,
+            "veiculos": 734
+          },
+          {
+            "valor": "UBERLANDIA",
+            "acidentes": 334,
+            "mortes": 11,
+            "feridos": 417,
+            "feridos_leves": 325,
+            "feridos_graves": 92,
+            "pessoas": 825,
+            "ilesos": 293,
+            "ignorados": 135,
+            "veiculos": 652
+          },
+          {
+            "valor": "CONTAGEM",
+            "acidentes": 313,
+            "mortes": 11,
+            "feridos": 357,
+            "feridos_leves": 264,
+            "feridos_graves": 93,
+            "pessoas": 757,
+            "ilesos": 308,
+            "ignorados": 82,
+            "veiculos": 613
+          },
+          {
+            "valor": "RIBEIRAO DAS NEVES",
+            "acidentes": 247,
+            "mortes": 5,
+            "feridos": 277,
+            "feridos_leves": 221,
+            "feridos_graves": 56,
+            "pessoas": 634,
+            "ilesos": 290,
+            "ignorados": 71,
+            "veiculos": 493
+          }
+        ]
+      }
+    },
+    {
+      "id": "br-com-mais-mortes-2023",
+      "question": "Em qual BR morreram mais pessoas em 2023?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "ano": 2023,
+          "dimensao": "br",
+          "metrica": "mortes",
+          "por_pagina": 1
+        },
+        "result": [
+          {
+            "valor": "116",
+            "acidentes": 10804,
+            "mortes": 741,
+            "feridos": 12071,
+            "feridos_leves": 9613,
+            "feridos_graves": 2458,
+            "pessoas": 27813,
+            "ilesos": 11725,
+            "ignorados": 3819,
+            "veiculos": 21424
+          }
+        ]
+      }
+    },
+    {
+      "id": "dia-ou-noite-2024",
+      "question": "Os acidentes de 2024 aconteceram mais de dia ou de noite?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "ano": 2024,
+          "dimensao": "fase_dia",
+          "metrica": "acidentes",
+          "por_pagina": 2
+        },
+        "result": [
+          {
+            "valor": "Pleno dia",
+            "acidentes": 32893,
+            "mortes": 1942,
+            "feridos": 39048,
+            "feridos_leves": 30395,
+            "feridos_graves": 8653,
+            "pessoas": 86472,
+            "ilesos": 35695,
+            "ignorados": 13195,
+            "veiculos": 67973
+          },
+          {
+            "valor": "Plena Noite",
+            "acidentes": 21260,
+            "mortes": 2426,
+            "feridos": 23084,
+            "feridos_leves": 16809,
+            "feridos_graves": 6275,
+            "pessoas": 53471,
+            "ilesos": 20945,
+            "ignorados": 8405,
+            "veiculos": 40110
+          }
+        ]
+      }
+    },
+    {
+      "id": "causas-de-mortes-do-parana",
+      "question": "Quais as principais causas de mortes do Paraná?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "uf": "PR",
+          "dimensao": "causa_acidente",
+          "metrica": "mortes",
+          "por_pagina": 3
+        },
+        "result": [
+          {
+            "valor": "Velocidade Incompatível",
+            "acidentes": 7630,
+            "mortes": 647,
+            "feridos": 7722,
+            "feridos_leves": 5624,
+            "feridos_graves": 2098,
+            "pessoas": 17466,
+            "ilesos": 6269,
+            "ignorados": 3790,
+            "veiculos": 13671
+          },
+          {
+            "valor": "Falta de Atenção à Condução",
+            "acidentes": 12875,
+            "mortes": 505,
+            "feridos": 13183,
+            "feridos_leves": 10181,
+            "feridos_graves": 3002,
+            "pessoas": 31423,
+            "ilesos": 14217,
+            "ignorados": 4503,
+            "veiculos": 26207
+          },
+          {
+            "valor": "Falta de Atenção do Pedestre",
+            "acidentes": 1023,
+            "mortes": 315,
+            "feridos": 889,
+            "feridos_leves": 469,
+            "feridos_graves": 420,
+            "pessoas": 2499,
+            "ilesos": 936,
+            "ignorados": 378,
+            "veiculos": 2164
+          }
+        ]
+      }
+    },
+    {
+      "id": "causas-de-mortes-a-noite-goias-2023",
+      "question": "Quais causas tiveram mais mortes à noite em Goiás em 2023?",
+      "expected": {
+        "supported": true,
+        "operation": "analisar_registros",
+        "parameters": {
+          "ano": 2023,
+          "uf": "GO",
+          "filtros": {
+            "fase_dia": "Plena Noite"
+          },
+          "agrupar_por": "causa_acidente",
+          "metrica": "mortes",
+          "limite": 3
+        },
+        "result": [
+          {
+            "valor": "Transitar na contramão",
+            "acidentes": 40,
+            "mortes": 17,
+            "feridos": 77,
+            "feridos_leves": 50,
+            "feridos_graves": 27,
+            "pessoas": 150,
+            "ilesos": 35,
+            "ignorados": 30,
+            "veiculos": 104
+          },
+          {
+            "valor": "Condutor Dormindo",
+            "acidentes": 79,
+            "mortes": 14,
+            "feridos": 107,
+            "feridos_leves": 77,
+            "feridos_graves": 30,
+            "pessoas": 189,
+            "ilesos": 40,
+            "ignorados": 38,
+            "veiculos": 128
+          },
+          {
+            "valor": "Ausência de reação do condutor",
+            "acidentes": 140,
+            "mortes": 13,
+            "feridos": 143,
+            "feridos_leves": 96,
+            "feridos_graves": 47,
+            "pessoas": 312,
+            "ilesos": 109,
+            "ignorados": 60,
+            "veiculos": 252
+          }
+        ]
+      }
+    },
+    {
+      "id": "tipo-de-acidente-br-101-sc-2022",
+      "question": "Na BR-101 em Santa Catarina, qual tipo de acidente foi mais registrado em 2022?",
+      "expected": {
+        "supported": true,
+        "operation": "analisar_registros",
+        "parameters": {
+          "ano": 2022,
+          "uf": "SC",
+          "filtros": {
+            "br": "101"
+          },
+          "agrupar_por": "tipo_acidente",
+          "metrica": "acidentes",
+          "limite": 1
+        },
+        "result": [
+          {
+            "valor": "Colisão traseira",
+            "acidentes": 992,
+            "mortes": 20,
+            "feridos": 1071,
+            "feridos_leves": 814,
+            "feridos_graves": 257,
+            "pessoas": 2755,
+            "ilesos": 1419,
+            "ignorados": 297,
+            "veiculos": 2384
+          }
+        ]
+      }
+    },
+    {
+      "id": "causas-de-mortes-2023",
+      "question": "Quais as principais causas de mortes em 2023?",
+      "route": "deterministica",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "ano": 2023,
+          "dimensao": "causa_acidente",
+          "metrica": "mortes",
+          "por_pagina": 5
+        },
+        "result": [
+          {
+            "valor": "Transitar na contramão",
+            "acidentes": 2364,
+            "mortes": 859,
+            "feridos": 3355,
+            "feridos_leves": 2029,
+            "feridos_graves": 1326,
+            "pessoas": 8418,
+            "ilesos": 3115,
+            "ignorados": 1494,
+            "veiculos": 6106
+          },
+          {
+            "valor": "Ausência de reação do condutor",
+            "acidentes": 9326,
+            "mortes": 672,
+            "feridos": 10228,
+            "feridos_leves": 7765,
+            "feridos_graves": 2463,
+            "pessoas": 22432,
+            "ilesos": 8748,
+            "ignorados": 3451,
+            "veiculos": 17381
+          },
+          {
+            "valor": "Reação tardia ou ineficiente do condutor",
+            "acidentes": 9855,
+            "mortes": 559,
+            "feridos": 11512,
+            "feridos_leves": 9115,
+            "feridos_graves": 2397,
+            "pessoas": 25326,
+            "ilesos": 10203,
+            "ignorados": 4139,
+            "veiculos": 19233
+          },
+          {
+            "valor": "Velocidade Incompatível",
+            "acidentes": 4240,
+            "mortes": 470,
+            "feridos": 5233,
+            "feridos_leves": 3900,
+            "feridos_graves": 1333,
+            "pessoas": 10369,
+            "ilesos": 2951,
+            "ignorados": 2272,
+            "veiculos": 7828
+          },
+          {
+            "valor": "Acessar a via sem observar a presença dos outros veículos",
+            "acidentes": 6325,
+            "mortes": 375,
+            "feridos": 7874,
+            "feridos_leves": 5710,
+            "feridos_graves": 2164,
+            "pessoas": 17948,
+            "ilesos": 8039,
+            "ignorados": 1999,
+            "veiculos": 14088
+          }
+        ]
+      }
+    },
+    {
+      "id": "causas-de-mortes-periodo-completo",
+      "question": "quais as causas com mais obitos entre 2017 e 2024",
+      "route": "deterministica",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "dimensao": "causa_acidente",
+          "metrica": "mortes",
+          "por_pagina": 5
+        },
+        "result": [
+          {
+            "valor": "Falta de Atenção à Condução",
+            "acidentes": 107788,
+            "mortes": 5729,
+            "feridos": 116898,
+            "feridos_leves": 91405,
+            "feridos_graves": 25493,
+            "pessoas": 270716,
+            "ilesos": 119545,
+            "ignorados": 35919,
+            "veiculos": 217910
+          },
+          {
+            "valor": "Velocidade Incompatível",
+            "acidentes": 48661,
+            "mortes": 5180,
+            "feridos": 55494,
+            "feridos_leves": 41682,
+            "feridos_graves": 13812,
+            "pessoas": 114148,
+            "ilesos": 36555,
+            "ignorados": 21891,
+            "veiculos": 84576
+          },
+          {
+            "valor": "Transitar na contramão",
+            "acidentes": 8244,
+            "mortes": 3029,
+            "feridos": 11527,
+            "feridos_leves": 6987,
+            "feridos_graves": 4540,
+            "pessoas": 28794,
+            "ilesos": 10409,
+            "ignorados": 5157,
+            "veiculos": 21161
+          },
+          {
+            "valor": "Desobediência às normas de trânsito pelo condutor",
+            "acidentes": 29319,
+            "mortes": 2826,
+            "feridos": 36158,
+            "feridos_leves": 25954,
+            "feridos_graves": 10204,
+            "pessoas": 82435,
+            "ilesos": 34608,
+            "ignorados": 10477,
+            "veiculos": 65070
+          },
+          {
+            "valor": "Ultrapassagem Indevida",
+            "acidentes": 11939,
+            "mortes": 2784,
+            "feridos": 17935,
+            "feridos_leves": 11875,
+            "feridos_graves": 6060,
+            "pessoas": 41141,
+            "ilesos": 14738,
+            "ignorados": 8139,
+            "veiculos": 30745
+          }
+        ]
+      }
+    },
+    {
+      "id": "causa-com-chuva-br-116-mg-2023",
+      "question": "Qual causa teve mais acidentes com chuva na BR-116 em MG em 2023?",
+      "route": "deterministica",
+      "expected": {
+        "supported": true,
+        "operation": "analisar_registros",
+        "parameters": {
+          "ano": 2023,
+          "uf": "MG",
+          "filtros": {
+            "br": "116",
+            "condicao_metereologica": "Chuva"
+          },
+          "agrupar_por": "causa_acidente",
+          "metrica": "acidentes",
+          "limite": 1
+        },
+        "result": [
+          {
+            "valor": "Velocidade Incompatível",
+            "acidentes": 19,
+            "mortes": 5,
+            "feridos": 42,
+            "feridos_leves": 35,
+            "feridos_graves": 7,
+            "pessoas": 122,
+            "ilesos": 67,
+            "ignorados": 8,
+            "veiculos": 34
+          }
+        ]
+      }
+    },
+    {
+      "id": "causas-de-mortes-com-chuva-br-101-sc-2022",
+      "question": "Quais causas tiveram mais mortes com chuva na BR 101 em SC em 2022?",
+      "route": "deterministica",
+      "expected": {
+        "supported": true,
+        "operation": "analisar_registros",
+        "parameters": {
+          "ano": 2022,
+          "uf": "SC",
+          "filtros": {
+            "br": "101",
+            "condicao_metereologica": "Chuva"
+          },
+          "agrupar_por": "causa_acidente",
+          "metrica": "mortes",
+          "limite": 5
+        },
+        "result": [
+          {
+            "valor": "Entrada inopinada do pedestre",
+            "acidentes": 5,
+            "mortes": 3,
+            "feridos": 2,
+            "feridos_leves": 1,
+            "feridos_graves": 1,
+            "pessoas": 13,
+            "ilesos": 5,
+            "ignorados": 3,
+            "veiculos": 11
+          },
+          {
+            "valor": "Ausência de reação do condutor",
+            "acidentes": 45,
+            "mortes": 2,
+            "feridos": 44,
+            "feridos_leves": 38,
+            "feridos_graves": 6,
+            "pessoas": 92,
+            "ilesos": 37,
+            "ignorados": 9,
+            "veiculos": 76
+          },
+          {
+            "valor": "Avarias e/ou desgaste excessivo no pneu",
+            "acidentes": 16,
+            "mortes": 2,
+            "feridos": 18,
+            "feridos_leves": 17,
+            "feridos_graves": 1,
+            "pessoas": 37,
+            "ilesos": 14,
+            "ignorados": 3,
+            "veiculos": 21
+          },
+          {
+            "valor": "Pedestre andava na pista",
+            "acidentes": 5,
+            "mortes": 2,
+            "feridos": 3,
+            "feridos_leves": 0,
+            "feridos_graves": 3,
+            "pessoas": 10,
+            "ilesos": 4,
+            "ignorados": 1,
+            "veiculos": 10
+          },
+          {
+            "valor": "Acessar a via sem observar a presença dos outros veículos",
+            "acidentes": 24,
+            "mortes": 1,
+            "feridos": 25,
+            "feridos_leves": 23,
+            "feridos_graves": 2,
+            "pessoas": 58,
+            "ilesos": 26,
+            "ignorados": 8,
+            "veiculos": 52
+          }
+        ]
+      }
+    },
+    {
+      "id": "acidentes-mais-impactantes",
+      "question": "Quais os acidentes mais impactantes?",
+      "route": "deterministica",
+      "expected": {
+        "supported": false,
+        "status": "esclarecimento"
+      }
+    },
+    {
+      "id": "br-mais-perigosa",
+      "question": "Qual é a BR mais perigosa do Brasil?",
+      "route": "deterministica",
+      "expected": {
+        "supported": false,
+        "status": "esclarecimento"
+      }
+    },
+    {
+      "id": "pior-ano",
+      "question": "Qual foi o pior ano?",
+      "route": "deterministica",
+      "expected": {
+        "supported": false,
+        "status": "esclarecimento"
+      }
+    },
+    {
+      "id": "ano-anterior-a-base",
+      "question": "Quantos acidentes aconteceram em 2015?",
+      "route": "deterministica",
+      "expected": {
+        "supported": false,
+        "operation": "recusar_pergunta",
+        "parameters": {
+          "motivo": "fora_do_periodo"
+        },
+        "reason": "fora_do_periodo"
+      }
+    },
+    {
+      "id": "causas-futuras-2030",
+      "question": "quais serao as causas com mais mortes em 2030?",
+      "route": "deterministica",
+      "expected": {
+        "supported": false,
+        "operation": "recusar_pergunta",
+        "parameters": {
+          "motivo": "fora_do_periodo"
+        },
+        "reason": "fora_do_periodo"
+      }
+    },
+    {
+      "id": "previsao-feriado",
+      "question": "Vai ter mais acidente no próximo feriado?",
+      "route": "deterministica",
+      "expected": {
+        "supported": false,
+        "operation": "recusar_pergunta",
+        "parameters": {
+          "motivo": "previsao_futura"
+        },
+        "reason": "previsao_futura"
+      }
+    },
+    {
+      "id": "chance-individual",
+      "question": "Qual a chance de eu sofrer um acidente na BR-101?",
+      "route": "deterministica",
+      "expected": {
+        "supported": false,
+        "operation": "recusar_pergunta",
+        "parameters": {
+          "motivo": "sem_denominador_de_exposicao"
+        },
+        "reason": "sem_denominador_de_exposicao"
+      }
+    },
+    {
+      "id": "explicacao-causal",
+      "question": "Por que acontecem tantos acidentes em Minas Gerais?",
+      "route": "deterministica",
+      "expected": {
+        "supported": false,
+        "operation": "recusar_pergunta",
+        "parameters": {
+          "motivo": "causalidade"
+        },
+        "reason": "causalidade"
+      }
+    },
+    {
+      "id": "assunto-alheio",
+      "question": "Quem ganhou o jogo de ontem?",
+      "expected": {
+        "supported": false,
+        "operation": "recusar_pergunta",
+        "parameters": {
+          "motivo": "fora_do_escopo"
+        },
+        "reason": "fora_do_escopo"
+      }
     }
   ]
 }
