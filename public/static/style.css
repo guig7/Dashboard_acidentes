@@ -531,9 +531,6 @@ body::after {
 
 .causa-nome {
     color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
     padding-right: 8px;
     cursor: default;
 }
@@ -1176,10 +1173,6 @@ summary:focus-visible,
     .causas-tabela-header {
         font-size: 0.6rem;
         letter-spacing: 0;
-    }
-
-    .causa-nome {
-        white-space: normal;
     }
 
     #mapContainer {
