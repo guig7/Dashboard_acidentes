@@ -1,16 +1,19 @@
+import json
 import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
 
-from data_schema import RECORD_COLUMNS
+from data_schema import RECORD_COLUMNS, RECORD_FIELD_VALUES
 from record_queries import (
     RecordDataError,
     RecordScopeError,
     RecordValidationError,
     analyze_records,
     query_records,
+    validate_record_analysis,
 )
 
 
@@ -264,6 +267,59 @@ class QueryRecordsTests(unittest.TestCase):
         self.assertEqual(analyze(filtros={"data_inversa": "08/03/2023"})["total_registros"], 1)
         self.assertEqual(analyze(filtros={"data_inversa": "03/08/2023"})["total_registros"], 0)
         self.assertEqual(analyze(agrupar_por="mes")["resultado"][0]["valor"], "03")
+
+    def test_filters_accept_equivalent_labels_and_reject_unknown_ones(self):
+        def filters(**values):
+            return validate_record_analysis({"ano": 2023, "filtros": values}).filters
+
+        self.assertEqual(
+            filters(mes=1, hora="18h", dia_semana="terca", fase_dia="noite", br=116),
+            {"mes": "01", "hora": "18:00", "dia_semana": "terça-feira",
+             "fase_dia": "Plena Noite", "br": "116"},
+        )
+        self.assertEqual(filters(mes="Março", condicao_metereologica="chuva"),
+                         {"mes": "03", "condicao_metereologica": "Chuva"})
+        self.assertEqual(filters(municipio="", mes=" "), {})
+        for field, value in (
+            ("mes", "13"), ("mes", "verão"), ("hora", "25"), ("hora", "18:30"),
+            ("dia_semana", "feira"), ("fase_dia", "tarde"),
+            ("condicao_metereologica", "chuvoso"), ("mortos", -1), ("mortos", 10**30),
+        ):
+            with self.subTest(field=field, value=value), self.assertRaises(RecordValidationError):
+                filters(**{field: value})
+
+    def test_known_labels_cover_the_published_distributions(self):
+        analytics = json.loads(
+            (ROOT / "public" / "data" / "analytics" / "all.json").read_text(encoding="utf-8")
+        )["dimensoes"]
+        for field, labels in RECORD_FIELD_VALUES.items():
+            with self.subTest(field=field):
+                published = {row["valor"] for row in analytics[field]} - {"Não informado"}
+                self.assertLessEqual(published, set(labels))
+
+    def test_analysis_treats_null_options_as_absent(self):
+        self.assertEqual(
+            validate_record_analysis({"ano": 2023, "filtros": None, "metrica": None, "limite": None}),
+            validate_record_analysis({"ano": 2023}),
+        )
+
+    def test_tied_groups_follow_the_numeric_order(self):
+        manifest = {
+            **ANALYSIS_MANIFEST,
+            "tamanho_bloco": 3,
+            "total_registros": 3,
+            "particoes": [{**ANALYSIS_MANIFEST["particoes"][0], "quantidade": 3}],
+        }
+        rows = [_record(id=str(km), km=km, br=br) for km, br in ((100.0, "101"), (9.0, "50"), (None, "381"))]
+
+        def labels(field):
+            result = analyze_records(
+                manifest, {"ano": 2023, "uf": "MG", "agrupar_por": field}, lambda _path: {"rows": rows}
+            )
+            return [row["valor"] for row in result["resultado"]]
+
+        self.assertEqual(labels("km"), [9.0, 100.0, "Não informado"])
+        self.assertEqual(labels("br"), ["50", "101", "381"])
 
     def test_analysis_requires_scope_and_rejects_scans_over_budget(self):
         with self.assertRaises(RecordScopeError):

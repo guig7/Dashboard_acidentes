@@ -87,6 +87,22 @@ class ExecuteQueryTests(unittest.TestCase):
         self.assertEqual(len(result["resultado"]), 1)
         self.assertEqual(result["resultado"][0]["causa"], "Falta de atenção")
 
+    def test_null_options_use_the_defaults(self):
+        causes = execute_query(SUMMARIES, {"operacao": "listar_causas", "limite": None})
+        self.assertEqual(causes["filtros"]["limite"], 5)
+        series = execute_query(SUMMARIES, {
+            "operacao": "consultar_serie",
+            "metrica": "acidentes",
+            "ano_inicio": None,
+            "ano_fim": None,
+        })
+        self.assertEqual(series["filtros"]["ano_inicio"], 2017)
+        self.assertEqual(series["filtros"]["ano_fim"], 2024)
+        with self.assertRaises(QueryValidationError):
+            execute_query(SUMMARIES, {
+                "operacao": "consultar_serie", "metrica": "acidentes", "ano_inicio": 0,
+            })
+
     def test_series_filters_year_range(self):
         result = execute_query(SUMMARIES, {
             "operacao": "consultar_serie",

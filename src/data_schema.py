@@ -92,6 +92,36 @@ RECORD_INTEGER_FIELDS = frozenset({
 RECORD_FLOAT_FIELDS = frozenset({"km", "latitude", "longitude"})
 
 
+# Every label of the low-cardinality text fields, as recorded in the base.
+RECORD_FIELD_VALUES = {
+    "dia_semana": (
+        "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira",
+        "sexta-feira", "sábado", "domingo",
+    ),
+    "fase_dia": ("Amanhecer", "Pleno dia", "Anoitecer", "Plena Noite"),
+    "sentido_via": ("Crescente", "Decrescente", "Não Informado"),
+    "condicao_metereologica": (
+        "Céu Claro", "Chuva", "Garoa/Chuvisco", "Granizo", "Ignorado", "Neve",
+        "Nevoeiro/Neblina", "Nublado", "Sol", "Vento",
+    ),
+    "tipo_pista": ("Simples", "Dupla", "Múltipla"),
+    "uso_solo": ("Sim", "Não"),
+    "classificacao_acidente": (
+        "Com Vítimas Fatais", "Com Vítimas Feridas", "Sem Vítimas", "NA",
+    ),
+    "mes": tuple(f"{month:02d}" for month in range(1, 13)),
+}
+
+
+def parse_query_integer(value: object) -> int | None:
+    """Read an integer from JSON or from a query string; None when it is not one."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,9}", value):
+        return int(value)
+    return None
+
+
 def parse_source_date(value: object) -> datetime | None:
     """Parse a date exactly as it is written in the source CSV.
 

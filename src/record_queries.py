@@ -11,11 +11,13 @@ from typing import cast
 from analyst_queries import STATES, YEARS
 from data_schema import (
     RECORD_COLUMNS,
+    RECORD_FIELD_VALUES,
     RECORD_FILTER_FIELDS,
     RECORD_FLOAT_FIELDS,
     RECORD_GROUPABLE_FIELDS,
     RECORD_INTEGER_FIELDS,
     RECORD_OUTPUT_FIELDS,
+    parse_query_integer,
     parse_source_date,
 )
 
@@ -24,8 +26,13 @@ MAX_PAGE_SIZE = 100
 MAX_ANALYSIS_SCAN_RECORDS = 40_000
 MAX_ANALYSIS_FILTERS = 10
 MAX_ANALYSIS_RESULTS = 10
+MAX_FILTER_INTEGER = 1_000_000
 DEFAULT_ANALYSIS_LIMIT = 5
 _PARTITION_PATH = re.compile(r"year_(?:20(?:1[7-9]|2[0-4])|unknown)/uf_(?:[A-Z]{2}|unknown)\Z")
+_MONTH_NAMES = (
+    "janeiro", "fevereiro", "marco", "abril", "maio", "junho",
+    "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+)
 _ANALYSIS_METRIC_FIELDS = {
     "acidentes": None,
     "mortes": "mortos",
@@ -253,7 +260,7 @@ def analyze_records(
             groups.values(),
             key=lambda item: (
                 -cast(int, item[metric]),
-                _normalize_text(str(item["valor"])),
+                _group_order(cast(str, group_by), item["valor"]),
             ),
         )
         return {
@@ -287,7 +294,9 @@ def validate_record_analysis(payload: object) -> ValidatedRecordAnalysis:
     )
     year = _validate_year(query.get("ano"))
     state = _validate_state(query.get("uf"))
-    filters = _validate_record_filters(query.get("filtros", {}))
+    filters = _validate_record_filters(
+        {} if query.get("filtros") is None else query["filtros"]
+    )
     start_date = _validate_date(query.get("data_inicio"), "data_inicio")
     end_date = _validate_date(query.get("data_fim"), "data_fim")
     if start_date is not None and end_date is not None and start_date > end_date:
@@ -318,7 +327,7 @@ def validate_record_analysis(payload: object) -> ValidatedRecordAnalysis:
             "agregações de todo o período exigem filtros exatos e agrupamento."
         )
 
-    metric = query.get("metrica", "acidentes")
+    metric = "acidentes" if query.get("metrica") is None else query["metrica"]
     if not isinstance(metric, str) or metric not in _ANALYSIS_METRIC_FIELDS:
         raise RecordValidationError("Métrica inválida para a análise dos registros.")
     limit = _validate_integer(
@@ -459,13 +468,8 @@ def _validate_integer(
 ) -> int:
     if value is None or value == "":
         return default
-    if isinstance(value, bool):
-        raise RecordValidationError(f"'{field}' deve ser um inteiro válido.")
-    if isinstance(value, int):
-        number = value
-    elif isinstance(value, str) and value.isdigit():
-        number = int(value)
-    else:
+    number = parse_query_integer(value)
+    if number is None:
         raise RecordValidationError(f"'{field}' deve ser um inteiro válido.")
     if number < minimum or (maximum is not None and number > maximum):
         if maximum is None:
@@ -499,11 +503,19 @@ def _validate_record_filters(value: object) -> dict[str, object]:
 
     validated = {}
     for field, selected in filters.items():
+        if field in {"br", "mes", "hora"} and parse_query_integer(selected) is not None:
+            selected = str(selected)
+        if isinstance(selected, str) and not selected.strip():
+            continue
         if selected is None:
             validated[field] = None
         elif field in RECORD_INTEGER_FIELDS:
-            if isinstance(selected, bool) or not isinstance(selected, int):
-                raise RecordValidationError(f"'{field}' deve ser um inteiro.")
+            if (
+                isinstance(selected, bool)
+                or not isinstance(selected, int)
+                or not 0 <= selected <= MAX_FILTER_INTEGER
+            ):
+                raise RecordValidationError(f"'{field}' deve ser um inteiro não negativo.")
             validated[field] = selected
         elif field in RECORD_FLOAT_FIELDS:
             if (
@@ -514,12 +526,35 @@ def _validate_record_filters(value: object) -> dict[str, object]:
                 raise RecordValidationError(f"'{field}' deve ser um número finito.")
             validated[field] = float(selected)
         elif isinstance(selected, str):
-            if field == "data_inversa":
-                _validate_date(selected, field)
-            validated[field] = selected
+            validated[field] = _canonical_filter(field, selected)
         else:
             raise RecordValidationError(f"Filtro inválido para o campo '{field}'.")
     return validated
+
+
+def _canonical_filter(field: str, value: str) -> str:
+    """Return the label used in the base; a near miss must not look like zero records."""
+    text = _normalize_text(value)
+    if field == "data_inversa":
+        _validate_date(value, field)
+    elif field == "hora":
+        match = re.fullmatch(r"([0-9]{1,2})(?:h|:00)?", text)
+        if match is None or int(match[1]) > 23:
+            raise RecordValidationError("'hora' deve estar entre 00:00 e 23:00.")
+        return f"{int(match[1]):02d}:00"
+    elif field in RECORD_FIELD_VALUES:
+        if field == "mes":
+            text = f"{_MONTH_NAMES.index(text) + 1 if text in _MONTH_NAMES else text:0>2}"
+        labels = {label: _normalize_text(label) for label in RECORD_FIELD_VALUES[field]}
+        matches = [label for label, name in labels.items() if name == text] or [
+            label for label, name in labels.items() if text in re.split(r"\W+", name)
+        ]
+        if len(matches) != 1:
+            raise RecordValidationError(
+                f"'{field}' deve ser um destes valores: {', '.join(labels)}."
+            )
+        return matches[0]
+    return value
 
 
 def _validate_date(value: object, field: str) -> datetime | None:
@@ -646,6 +681,13 @@ def _normalize_filter(field: str, value: str) -> str:
 def _normalize_text(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value.strip().casefold())
     return "".join(character for character in decomposed if not unicodedata.combining(character))
+
+
+def _group_order(field: str, value: object) -> tuple[int, float, str]:
+    """Break ties like D1 does: numbers first, by value, and then normalized text."""
+    if isinstance(value, (int, float)):
+        return (0, value, "")
+    return (1, 0, _normalize_filter(field, str(value)))
 
 
 def _group_key(value: object) -> tuple[str, object]:

@@ -4,7 +4,7 @@ import math
 from collections.abc import Callable, Mapping
 from typing import cast
 
-from data_schema import ANALYTIC_DIMENSIONS, ANALYTIC_METRICS
+from data_schema import ANALYTIC_DIMENSIONS, ANALYTIC_METRICS, parse_query_integer
 
 YEARS = frozenset(range(2017, 2025))
 YEAR_STRINGS = frozenset(str(year) for year in YEARS)
@@ -119,7 +119,7 @@ def _consultar_distribuicao(
     dimension = query.get("dimensao")
     if not isinstance(dimension, str) or dimension not in ANALYTIC_DIMENSIONS:
         raise QueryValidationError("Dimensão inválida.")
-    metric = query.get("metrica", "acidentes")
+    metric = "acidentes" if query.get("metrica") is None else query["metrica"]
     if not isinstance(metric, str) or metric not in DISTRIBUTION_METRICS:
         raise QueryValidationError("Métrica inválida para a distribuição solicitada.")
     page = _validate_positive_integer(query.get("pagina"), "pagina", 1)
@@ -181,15 +181,8 @@ def _validate_positive_integer(
 ) -> int:
     if value is None:
         return default
-    if isinstance(value, bool):
-        raise QueryValidationError(f"'{field}' deve ser um inteiro positivo.")
-    if isinstance(value, int):
-        number = value
-    elif isinstance(value, str) and value.isdigit():
-        number = int(value)
-    else:
-        raise QueryValidationError(f"'{field}' deve ser um inteiro positivo.")
-    if number < 1:
+    number = parse_query_integer(value)
+    if number is None or number < 1:
         raise QueryValidationError(f"'{field}' deve ser um inteiro positivo.")
     if maximum is not None and number > maximum:
         raise QueryValidationError(f"'{field}' deve estar entre 1 e {maximum}.")
@@ -260,9 +253,7 @@ def _listar_causas(
     _check_fields(query, {"operacao", "ano", "uf", "limite"})
     year = _validate_year(query.get("ano"))
     state = _validate_state(query.get("uf"))
-    limit = query.get("limite", 5)
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10:
-        raise QueryValidationError("'limite' deve ser um inteiro entre 1 e 10.")
+    limit = _validate_positive_integer(query.get("limite"), "limite", 5, 10)
 
     causes = _get_section(summaries, year, state, "causas")
     labels = causes.get("labels")
@@ -306,9 +297,9 @@ def _consultar_serie(
     _check_fields(query, {"operacao", "uf", "metrica", "ano_inicio", "ano_fim"})
     state = _validate_state(query.get("uf"))
     metric = _require_metric(query.get("metrica"))
-    start = _validate_year(query.get("ano_inicio", 2017), "ano_inicio")
-    end = _validate_year(query.get("ano_fim", 2024), "ano_fim")
-    if start is None or end is None or start > end:
+    start = _validate_year(query.get("ano_inicio"), "ano_inicio") or min(YEARS)
+    end = _validate_year(query.get("ano_fim"), "ano_fim") or max(YEARS)
+    if start > end:
         raise QueryValidationError("'ano_inicio' deve ser menor ou igual a 'ano_fim'.")
 
     series_by_metric = _get_section(summaries, None, state, "series_por_ano")
