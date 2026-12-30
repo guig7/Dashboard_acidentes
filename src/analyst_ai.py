@@ -414,7 +414,8 @@ _ANSWER_SYSTEM_PROMPT = (
     "Use exclusivamente os dados estruturados fornecidos; não invente valores, "
     "comparações, percentuais ou causas. Não faça contas: para variações, diferenças, "
     "somas e percentuais, use somente as frases de ‘calculos’, sem trocar anos, itens ou o "
-    "sentido (aumento ou queda); se um cálculo não estiver lá, não o cite. Preserve os "
+    "sentido (aumento ou queda); se um cálculo não estiver lá, não o cite. Em séries com mais "
+    "de três anos, resuma: início, fim, maior e menor valor, sem listar todas as variações. Preserve os "
     "números e recortes retornados. Trate causas como causas registradas na base, sem "
     "afirmar causalidade: escreva que as mortes ‘foram registradas com’ um clima ou uma causa, "
     "nunca que ele as causou. Cite somente o recorte que está em ‘filtros’. Responda só o que foi "
@@ -593,8 +594,21 @@ def _run_consultations(
     record_analyzer: RecordAnalyzer | None,
 ) -> list[dict[str, object]]:
     asked_months = _find_months(question)
+    asked_states = list(_find_states(question))
     consultations = []
     for tool_name, arguments in tool_selections:
+        if (
+            tool_name == "consultar_distribuicao"
+            and arguments.get("dimensao") == "uf"
+            and arguments.get("metrica") in METRICS
+            and 2 <= len(asked_states) <= 10
+        ):
+            # The model insists on the ranking of Brazil, which may leave some of them out.
+            tool_name = "comparar_estados"
+            arguments = {
+                "ufs": asked_states,
+                **{key: arguments[key] for key in ("ano", "metrica") if key in arguments},
+            }
         if tool_name not in _TOOLS_BY_NAME or tool_name == "recusar_pergunta":
             raise AnalystAIError("Workers AI selecionou uma operação desconhecida.")
         if (
@@ -760,6 +774,12 @@ def _calculate_facts(consultations: list[dict[str, object]]) -> list[str]:
                 f"{_format_number(total)} acidentes do recorte"
                 for row in rows if total
             ]
+            if total and len(rows) > 1:
+                top = sum(cast(int, row["acidentes"]) for row in rows)
+                facts.append(
+                    f"soma dos {len(rows)} itens retornados: {_format_number(top)} acidentes, "
+                    f"{_format_percent(top, total)} do recorte"
+                )
 
     summaries = [item for item in consultations if item["operacao"] == "consultar_resumo"]
     for previous, current in zip(summaries, summaries[1:]):
@@ -1006,15 +1026,8 @@ def _find_ignored_filters(
     ignored += [
         year for year in dict.fromkeys(_YEAR.findall(remaining)) if missing("ano", int(year))
     ]
-    states = {
-        _STATE_NAMES[first or second]: first or second
-        for first, second in _NAMED_STATE.findall(normalized)
-    }
-    # Two-letter words are only codes when they stand out from the rest of the text.
-    if question != question.upper():
-        states |= {code: code for code in _STATE_CODE.findall(question)}
     ignored += [
-        code for code, name in states.items()
+        code for code, name in _find_states(question).items()
         if missing("uf", code) and not any(
             name in cast(str, city) for scope in scopes for city in scope["municipio"]
         )
@@ -1024,6 +1037,24 @@ def _find_ignored_filters(
         if missing("br", int(road))
     ]
     return ignored
+
+
+def _find_states(question: str) -> dict[str, str]:
+    """Map the states of the question, in order, to the words that named them."""
+    # Removing accents one letter at a time keeps the positions of both texts aligned.
+    question = unicodedata.normalize("NFC", question)
+    found = [
+        (match.start(), _STATE_NAMES[match[1] or match[2]], match[1] or match[2])
+        for match in _NAMED_STATE.finditer(_normalize_question(question))
+    ]
+    # With the accent it is always the state, never the preposition.
+    found += [
+        (match.start(), "PA", "para") for match in re.finditer(r"\bpará\b", question.casefold())
+    ]
+    # Two-letter words are only codes when they stand out from the rest of the text.
+    if question != question.upper():
+        found += [(match.start(), match[0], match[0]) for match in _STATE_CODE.finditer(question)]
+    return {code: name for _, code, name in sorted(found)}
 
 
 def _read_scope(consultation: Mapping[str, object]) -> dict[str, set[object]]:

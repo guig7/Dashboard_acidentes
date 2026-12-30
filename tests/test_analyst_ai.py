@@ -564,9 +564,9 @@ class AnalystAITests(unittest.TestCase):
             ("Mortes em SP e MG", "consultar_resumo", {"uf": "SP"}, "MG"),
             ("Causas entre 2020 e 2022", "listar_causas", {}, "2020, 2022"),
             # A ranking that does not return the state says nothing about it.
-            ("AC ou RR: quem teve mais mortes?", "consultar_distribuicao", {
+            ("Em que posição está o Acre em mortes?", "consultar_distribuicao", {
                 "dimensao": "uf", "metrica": "mortes", "por_pagina": 5,
-            }, "AC, RR"),
+            }, "AC"),
         ):
             with self.subTest(question=question):
                 result, _ = self._ask(question, [[(name, arguments)]] * 2, ())
@@ -578,9 +578,6 @@ class AnalystAITests(unittest.TestCase):
             ("Acidentes de 2017 a 2024", "consultar_resumo", {}),
             ("Acidentes entre 2019 e 2021", "consultar_serie", {
                 "metrica": "acidentes", "ano_inicio": 2019, "ano_fim": 2021,
-            }),
-            ("MG ou SP teve mais mortes?", "consultar_distribuicao", {
-                "dimensao": "uf", "metrica": "mortes", "por_pagina": 27,
             }),
             ("Como comparar dados para um trabalho sobre acidentes?", "consultar_resumo", {}),
             # A city whose name contains the name of another state.
@@ -596,6 +593,21 @@ class AnalystAITests(unittest.TestCase):
             with self.subTest(question=question):
                 result, _ = self._ask(question, [[(name, arguments)]])
                 self.assertEqual(result["status"], "respondida")
+
+    def test_named_states_are_compared_instead_of_ranked(self):
+        # The model insisted on the ranking of Brazil, even after the feedback.
+        ranking = {"ano": 2024, "dimensao": "uf", "metrica": "acidentes", "por_pagina": 1}
+        for question, states in (
+            ("MG, SP ou PR: quem registrou mais acidentes em 2024?", ["MG", "SP", "PR"]),
+            ("São Paulo teve mais acidentes que o Pará e o AC em 2024?", ["SP", "PA", "AC"]),
+            ("Acidentes no Mato Grosso do Sul, Goiás e DF em 2024", ["MS", "GO", "DF"]),
+        ):
+            with self.subTest(question=question):
+                result, _ = self._ask(question, [[("consultar_distribuicao", ranking)]])
+                self.assertEqual(result["consulta"], {
+                    "operacao": "comparar_estados",
+                    "filtros": {"ano": 2024, "ufs": states, "metrica": "acidentes"},
+                })
 
     def test_ranking_returns_more_than_the_leader(self):
         result, _ = self._ask("Mais acidentes de dia ou de noite em 2024?", [[
