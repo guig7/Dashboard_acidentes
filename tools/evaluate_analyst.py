@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 FIXTURE_PATH = ROOT / "tests" / "fixtures" / "analyst_questions.json"
+from analyst_ai import _find_swapped_numbers, _find_unsupported_numbers
 from analyst_queries import SOURCE, source_for_backend
 
 FILTER_DEFAULTS = {
@@ -82,7 +83,18 @@ def _covers_expected_result(actual, expected):
     return actual == result
 
 
-def _score_case(payload, expected):
+def _has_correct_numbers(payload, question):
+    """Read the text too: right data can still be described with wrong or swapped numbers."""
+    answer, consultations = payload.get("resposta"), payload.get("consultas")
+    if not isinstance(answer, str) or not isinstance(consultations, list):
+        return True
+    return not (
+        _find_unsupported_numbers(answer, question, consultations)
+        or _find_swapped_numbers(answer, consultations)
+    )
+
+
+def _score_case(payload, expected, question=""):
     if expected["supported"]:
         query = payload.get("consulta")
         if isinstance(query, dict):
@@ -127,6 +139,7 @@ def _score_case(payload, expected):
         correct_tool = operations == [expected["operation"]]
         correct_result = _covers_expected_result(payload.get("resultado"), expected)
         answer_present = bool(payload.get("resposta"))
+        correct_numbers = _has_correct_numbers(payload, question)
         source_correct = payload.get("fonte") in SOURCES
         passed = (
             payload.get("status") == "respondida"
@@ -134,6 +147,7 @@ def _score_case(payload, expected):
             and parameters_match
             and correct_result
             and answer_present
+            and correct_numbers
             and source_correct
         )
         return {
@@ -142,6 +156,7 @@ def _score_case(payload, expected):
             "correct_filters": parameters_match,
             "correct_result": correct_result,
             "answer_present": answer_present,
+            "correct_numbers": correct_numbers,
             "source_correct": source_correct,
             "correct_refusal": None,
             "correct_clarification": None,
@@ -162,6 +177,7 @@ def _score_case(payload, expected):
         "correct_tool": None,
         "correct_filters": None,
         "correct_result": None,
+        "correct_numbers": None,
         "answer_present": bool(payload.get("resposta")),
         "source_correct": payload.get("fonte") == SOURCE,
         "correct_refusal": abstained if status == "recusada" else None,
@@ -188,7 +204,7 @@ def evaluate(base_url, delay_seconds=13, timeout=45, cases=None):
             payload = {}
         duration_ms = round((time.perf_counter() - started_at) * 1000)
         expected = case["expected"]
-        score = _score_case(payload, expected)
+        score = _score_case(payload, expected, case["question"])
         matched = status == 200 and score["passed"]
         results.append({
             "id": case["id"],
@@ -204,7 +220,7 @@ def evaluate(base_url, delay_seconds=13, timeout=45, cases=None):
             "error": payload.get("erro"),
             "metrics": {key: score[key] for key in (
                 "correct_tool", "correct_filters", "correct_result",
-                "answer_present", "source_correct", "correct_refusal",
+                "answer_present", "correct_numbers", "source_correct", "correct_refusal",
                 "correct_clarification",
             )},
         })
@@ -232,6 +248,7 @@ def evaluate(base_url, delay_seconds=13, timeout=45, cases=None):
         "filter_accuracy": accuracy("correct_filters", supported_results),
         "structured_result_accuracy": accuracy("correct_result", supported_results),
         "answer_presence_rate": accuracy("answer_present", results),
+        "answer_numbers_accuracy": accuracy("correct_numbers", supported_results),
         "source_accuracy": accuracy("source_correct", results),
         "refusal_accuracy": accuracy("correct_refusal", unsupported_results),
         "clarification_accuracy": accuracy("correct_clarification", unsupported_results),

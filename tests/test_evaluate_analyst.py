@@ -7,7 +7,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from evaluate_analyst import SOURCE, _matches, evaluate, source_for_backend
+from evaluate_analyst import _score_case, SOURCE, _matches, evaluate, source_for_backend
 
 
 class EvaluateAnalystTests(unittest.TestCase):
@@ -152,6 +152,31 @@ class EvaluateAnalystTests(unittest.TestCase):
         self.assertEqual(report["cases"][0]["error"], "O endpoint não retornou JSON.")
         # Cloudflare blocks the default name of urllib before the question gets to the Worker.
         self.assertNotIn("urllib", opened.call_args[0][0].get_header("User-agent").lower())
+
+    def test_right_data_with_swapped_numbers_in_the_text_is_a_failure(self):
+        rows = [{"valor": "116", "mortes": 741}, {"valor": "101", "mortes": 663}]
+        filters = {"ano": 2023, "dimensao": "br", "metrica": "mortes"}
+        query = {"operacao": "consultar_distribuicao", "filtros": filters}
+        expected = {
+            "supported": True, "operation": query["operacao"], "parameters": filters,
+            "result": rows,
+        }
+        for answer, passed in (
+            ("A BR-116 teve mais mortes, com 741.", True),
+            ("A BR-101 teve mais mortes, com 741.", False),
+            ("A BR-116 teve mais mortes, com 747.", False),
+        ):
+            with self.subTest(answer=answer):
+                score = _score_case({
+                    "status": "respondida",
+                    "resposta": answer,
+                    "fonte": "Dados PRF pré-processados do painel (2017–2024).",
+                    "consulta": query,
+                    "resultado": rows,
+                    "consultas": [{**query, "resultado": rows, "pagina": 1}],
+                }, expected, "Qual BR teve mais mortes em 2023?")
+                self.assertEqual(score["passed"], passed)
+                self.assertEqual(score["correct_numbers"], passed)
 
     def test_evaluation_reports_accuracy_and_tool_choice(self):
         cases = [{
