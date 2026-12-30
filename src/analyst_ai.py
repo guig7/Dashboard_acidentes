@@ -107,6 +107,11 @@ _CRITERION_TERMS = re.compile(
     r"\b(?:mort\w*|obitos?|fata(?:l|is)|ferid\w*|severidade|variacao|numero|quantidade"
     r"|tota(?:l|is)|em acidentes)\b"
 )
+# The question may say that the weather caused deaths, but the answer must not.
+_CAUSAL_CLAIM = re.compile(
+    r"\b(?:clima|tempo|condic(?:ao|oes)|chuva|ceu claro|nublado)\b[^.;]*?"
+    r"(?<!nao )\b(?:causou|causaram|provocou|provocaram)\b"
+)
 _YEAR = re.compile(
     r"(?<!km )(?<!mais de )(?<!menos de )(?<!acima de )(?<!abaixo de )\b(?:19|20)\d{2}\b"
     r"(?! (?:acidentes|mort\w*|obitos|ferid\w*|pessoas|veiculos|registros|ocorrencias|casos)\b)"
@@ -657,16 +662,17 @@ def _write_answer(
     consultations: list[dict[str, object]],
     infer: Callable[[dict[str, object]], object],
 ) -> str:
-    """Let the model write the answer, but only publish numbers that the data supports."""
+    """Let the model write the answer, but only publish what the data supports."""
     options = build_answer_options(question, consultations)
     messages = cast(list[dict[str, str]], options["messages"])
+    answer = ""
     for _ in range(2):
         try:
             answer = _parse_answer_text(infer(options))
         except AnalystAIError:
-            break
-        unsupported = _find_unsupported_numbers(answer, question, consultations)
-        if not unsupported:
+            continue
+        problems = _find_answer_problems(answer, question, consultations)
+        if not problems:
             return answer
         options = {
             **options,
@@ -674,14 +680,42 @@ def _write_answer(
                 {
                     "role": "system",
                     "content": (
-                        f"{messages[0]['content']} Uma versão anterior trouxe números que não "
-                        f"estão nos dados ({', '.join(unsupported)}); use só os fornecidos."
+                        f"{messages[0]['content']} Uma versão anterior foi rejeitada: "
+                        f"{'; '.join(problems)}."
                     ),
                 },
                 messages[1],
             ],
         }
+    # The first sentence carries the answer; a wrong detail after it can be left out.
+    sentences = re.split(r"(?<=[.!?])\s+", answer)
+    supported = [
+        sentence for sentence in sentences
+        if not _find_answer_problems(sentence, question, consultations)
+    ]
+    if supported and supported[0] == sentences[0] and re.search(r"\d", supported[0]):
+        return " ".join(supported)
     return _format_plain_results(consultations)
+
+
+def _find_answer_problems(
+    answer: str,
+    question: str,
+    consultations: list[dict[str, object]],
+) -> list[str]:
+    problems = []
+    unsupported = _find_unsupported_numbers(answer, question, consultations)
+    if unsupported:
+        problems.append(
+            f"trouxe números que não estão nos dados ({', '.join(unsupported)}); use só os "
+            "fornecidos"
+        )
+    if _CAUSAL_CLAIM.search(_normalize_question(answer)):
+        problems.append(
+            "afirmou que o clima causou acidentes ou mortes; escreva ‘mortes registradas com’, "
+            "mesmo que a pergunta diga ‘causou’"
+        )
+    return problems
 
 
 def _calculate_facts(consultations: list[dict[str, object]]) -> list[str]:
@@ -719,7 +753,7 @@ def _calculate_facts(consultations: list[dict[str, object]]) -> list[str]:
                     f"que {name}"
                     for name, value in ranked[1:]
                 ]
-        elif "total_registros" in consultation and "acidentes" in rows[0]:
+        elif filters.get("metrica") == "acidentes" and "total_registros" in consultation:
             total = cast(int, consultation["total_registros"])
             facts += [
                 f"{row['valor']}: {_format_percent(cast(int, row['acidentes']), total)} dos "
@@ -809,32 +843,44 @@ def _read_number(token: str) -> float:
 
 def _format_plain_results(consultations: list[dict[str, object]]) -> str:
     """Describe the results without the model, when its text cannot be used."""
-    names = {"valor": "total", "taxa_severidade": "mortes por 100 acidentes"}
-
-    def describe(row: Mapping[str, object]) -> str:
-        label = next((
-            str(row[key]) for key in ("causa", "uf", "ano", "valor") if key in row
-        ), "")
-        label_key = next((key for key in ("causa", "uf", "ano", "valor") if key in row), None)
-        numbers = [
-            f"{names.get(key, key.replace('_', ' '))}: "
-            + _format_number(value)
-            for key, value in row.items()
-            if key != label_key and isinstance(value, (int, float))
-            and key in {"valor", "acidentes", "mortes", "feridos"}
-        ]
-        return f"{label} ({', '.join(numbers)})" if label else ", ".join(numbers)
-
     parts = []
     for consultation in consultations:
-        result = consultation["resultado"]
-        if isinstance(result, Mapping):
-            result = [cast(Mapping[str, object], result.get("totais", result))]
-        rows = [describe(row) for row in cast(list[Mapping[str, object]], result)[:12]]
         filters = cast(Mapping[str, object], consultation["filtros"])
-        scope = [str(filters[key]) for key in ("ano", "uf") if filters.get(key)]
-        parts.append(f"Resultado{' para ' + ', '.join(scope) if scope else ''}: {'; '.join(rows)}.")
+        result = consultation["resultado"]
+        metric = filters.get("metrica")
+        scope = " em ".join(str(filters[key]) for key in ("uf", "ano") if filters.get(key))
+        place = f"Em {scope}" if scope else "No recorte consultado"
+        if isinstance(result, Mapping):
+            totals = cast(Mapping[str, object], result.get("totais", result))
+            names = [key for key in ("acidentes", "mortes", "feridos") if key in totals] or totals
+            listed = [f"{_format_number(totals[key])} {key.replace('_', ' ')}" for key in names]
+            parts.append(f"{place}, a base registra {_join(listed)}.")
+            continue
+        rows = cast(list[Mapping[str, object]], result)
+        key = next(key for key in ("causa", "uf", "ano", "valor") if key in rows[0])
+        metric = str(metric or "acidentes")
+        group = filters.get("dimensao") or filters.get("agrupar_por")
+        # Series and comparisons are already short; rankings only need their top.
+        limit = len(rows) if key in {"uf", "ano"} else _MIN_RANKING_ROWS
+        listed = [
+            f"{_describe_category(group, row[key])} "
+            f"({_format_number(row.get(metric, row['valor'] if 'valor' in row else 0))})"
+            for row in rows[:limit]
+        ]
+        parts.append(f"{place}, os totais de {metric.replace('_', ' ')} são: {_join(listed)}.")
     return " ".join(parts)
+
+
+def _describe_category(group: object, value: object) -> str:
+    if group == "br":
+        return f"BR-{value}"
+    if group == "mes" and str(value).isdigit() and 1 <= int(str(value)) <= 12:
+        return MONTH_NAMES[int(str(value)) - 1].replace("marco", "março")
+    return str(value)
+
+
+def _join(items: list[str]) -> str:
+    return " e ".join(filter(None, [", ".join(items[:-1]), items[-1]]))
 
 
 def _resolve_common_question(

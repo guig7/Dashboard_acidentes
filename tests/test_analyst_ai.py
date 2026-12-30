@@ -658,7 +658,8 @@ class AnalystAITests(unittest.TestCase):
             ({"operacao": "comparar_estados", "filtros": {"metrica": "mortes"}, "resultado": [
                 {"uf": "PE", "valor": 278}, {"uf": "BA", "valor": 564},
             ]}, "mortes: BA teve 286 a mais que PE"),
-            ({"operacao": "consultar_distribuicao", "filtros": {}, "total_registros": 1000,
+            ({"operacao": "consultar_distribuicao", "filtros": {"metrica": "acidentes"},
+              "total_registros": 1000,
               "resultado": [{"valor": "Chuva", "acidentes": 125}]},
              "Chuva: 12,5% dos 1.000 acidentes do recorte"),
         ):
@@ -666,14 +667,56 @@ class AnalystAITests(unittest.TestCase):
                 options = build_answer_options("?", [consultation])
                 self.assertIn(fact, json.loads(options["messages"][1]["content"])["calculos"])
 
+    def test_wrong_detail_is_removed_and_the_answer_kept(self):
+        # The published analyst gave 7.804 accidents on BR-116, which had 10.804.
+        text = "A BR-116 teve mais mortes, com 741. Ela também teve 7.804 acidentes."
+        result, _ = self._ask(
+            "Em qual BR morreram mais pessoas em 2023?",
+            [[("consultar_distribuicao", {"ano": 2023, "dimensao": "br", "metrica": "mortes"})]],
+            (text, text),
+        )
+        self.assertEqual(result["resposta"], "A BR-116 teve mais mortes, com 741.")
+
+    def test_weather_is_never_said_to_cause_deaths(self):
+        plan = [[("consultar_distribuicao", {
+            "dimensao": "condicao_metereologica", "metrica": "mortes", "por_pagina": 1,
+        })]]
+        question = "Qual clima causou mais mortes?"
+        causal = "O clima que mais causou mortes foi Céu Claro, com 27.068."
+        neutral = "Céu Claro teve mais mortes registradas, com 27.068."
+        result, prompts = self._ask(question, plan, (causal, neutral))
+        self.assertEqual(result["resposta"], neutral)
+        self.assertIn("afirmou que o clima causou", prompts[2][0]["content"])
+        result, _ = self._ask(question, plan, (causal, causal))
+        self.assertEqual(
+            result["resposta"],
+            "No recorte consultado, os totais de mortes são: Céu Claro (27.068), Nublado (7.000), "
+            "Chuva (4.483), Sol (2.238) e Garoa/Chuvisco (1.279).",
+        )
+
+    def test_plain_results_describe_every_kind_of_query(self):
+        for name, arguments, expected in (
+            ("consultar_resumo", {"ano": 2022}, "Em 2022, a base registra 64.606 acidentes, "),
+            ("analisar_registros", {"ano": 2023, "uf": "AC"}, "Em AC em 2023, a base registra 225 "),
+            ("consultar_serie", {"uf": "BA", "metrica": "mortes", "ano_inicio": 2023},
+             "Em BA, os totais de mortes são: 2023 (564) e 2024 (524)."),
+            ("listar_causas", {"uf": "PR", "limite": 1},
+             "Em PR, os totais de acidentes são: Falta de Atenção à Condução (12.875)."),
+            ("consultar_distribuicao", {"ano": 2023, "dimensao": "br", "metrica": "mortes"},
+             "Em 2023, os totais de mortes são: BR-116 (741), "),
+        ):
+            with self.subTest(name=name):
+                result, _ = self._ask("Mostre os totais.", [[(name, arguments)]], ("", ""))
+                self.assertTrue(result["resposta"].startswith(expected), result["resposta"])
+
     def test_results_are_shown_when_the_model_cannot_write_the_answer(self):
         result, _ = self._ask(
             "Compare as mortes em BA e PE em 2023.",
             [[("comparar_estados", {"ano": 2023, "ufs": ["BA", "PE"], "metrica": "mortes"})]],
-            ("",),
+            ("", ""),
         )
         self.assertEqual(
-            result["resposta"], "Resultado para 2023: BA (total: 564); PE (total: 278)."
+            result["resposta"], "Em 2023, os totais de mortes são: BA (564) e PE (278)."
         )
 
     def test_long_answers_keep_their_whole_sentences(self):
