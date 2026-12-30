@@ -116,6 +116,7 @@ _FULL_PERIOD = re.compile(
 )
 _STATE_FILTER = re.compile(rf"\b(?:em|no|na) ({'|'.join(_STATE_ENUM).lower()})\b")
 _ROAD_FILTER = re.compile(r"\bbr ?-? ?(\d{1,3})\b")
+_MIN_RANKING_ROWS = 5
 _IGNORED_FILTERS_ANSWER = (
     "Não consegui aplicar à consulta: {filters}. Prefiro não responder com números de outro "
     "recorte. Refaça a pergunta de forma mais direta, por exemplo: ‘Quantos acidentes houve "
@@ -363,6 +364,7 @@ _SYSTEM_PROMPT = (
     "use dimensao='uf' e por_pagina=1; por exemplo, 'Qual o estado com mais acidentes em "
     "2020?' corresponde a ano=2020, dimensao='uf', metrica='acidentes', por_pagina=1. "
     "Não recuse essas perguntas por falta de dados: há distribuições por UF preparadas. "
+    "Se a pergunta citar de 2 a 10 UFs para comparar, use comparar_estados com todas elas. "
     "Se perguntarem pelas maiores causas de mortes, ou qual causa registrada está associada "
     "a mais mortes, use uma única consulta_distribuicao com dimensao='causa_acidente', "
     "metrica='mortes', por_pagina=5 e página 1. Resuma o ranking como causas registradas "
@@ -597,6 +599,9 @@ def _run_consultations(
         ):
             # The ranking is sorted by metric, so a short page could leave a month out.
             arguments = {**arguments, "pagina": 1, "por_pagina": len(MONTH_NAMES)}
+        elif tool_name == "consultar_distribuicao" and arguments.get("por_pagina") == 1:
+            # The leader alone cannot answer "day or night?" nor show by how much it leads.
+            arguments = {**arguments, "por_pagina": _MIN_RANKING_ROWS}
         try:
             result = execute_query(
                 summaries,
@@ -764,7 +769,8 @@ def _find_unsupported_numbers(
     consultations: list[dict[str, object]],
 ) -> list[str]:
     """List the numbers of the answer that are neither in the data nor in our arithmetic."""
-    values: set[float] = set()
+    # A query without a year covers the whole period, which the answer may name.
+    values: set[float] = {2017, 2024}
 
     def collect(value: object) -> None:
         if isinstance(value, Mapping):
@@ -963,7 +969,9 @@ def _find_ignored_filters(
         states |= {code: code for code in _STATE_CODE.findall(question)}
     ignored += [
         code for code, name in states.items()
-        if missing("uf", code) and not any(name in scope["municipio"] for scope in scopes)
+        if missing("uf", code) and not any(
+            name in cast(str, city) for scope in scopes for city in scope["municipio"]
+        )
     ]
     ignored += [
         f"BR-{road}" for road in dict.fromkeys(_ROAD_FILTER.findall(normalized))
@@ -973,13 +981,15 @@ def _find_ignored_filters(
 
 
 def _read_scope(consultation: Mapping[str, object]) -> dict[str, set[object]]:
-    """Read which values each query covers; None means that it lists every one of them."""
+    """Read which values each query covers; None means that any value is covered."""
     filters = cast(Mapping[str, object], consultation["filtros"])
     fields = cast(Mapping[str, object], filters.get("filtros") or {})
     scope: dict[str, set[object]] = {key: set() for key in ("mes", "ano", "uf", "br", "municipio")}
     group = filters.get("dimensao") or filters.get("agrupar_por")
     if group in scope:
-        scope[cast(str, group)].add(None)
+        # A ranking only covers what it returned: a state left out of the page is missing.
+        rows = cast(list[Mapping[str, object]], consultation["resultado"])
+        scope[cast(str, group)].update([_read_value(group, row["valor"]) for row in rows] or [None])
 
     year = filters.get("ano")
     if year is not None:
@@ -996,18 +1006,25 @@ def _read_scope(consultation: Mapping[str, object]) -> dict[str, set[object]]:
         if years:
             scope["ano"].update(range(min(years), max(years) + 1))
     if fields.get("mes") is not None:
-        month = _normalize_question(str(fields["mes"]))
-        month = str(MONTH_NAMES.index(month) + 1) if month in MONTH_NAMES else month
-        scope["mes"].add(month.zfill(2))
+        scope["mes"].add(_read_value("mes", fields["mes"]))
 
     scope["uf"].update(cast(list[object], filters.get("ufs") or []))
     scope["uf"].update(value for value in (filters.get("uf"), fields.get("uf")) if value)
-    road = re.sub(r"\D", "", str(fields.get("br") or ""))
-    if road:
-        scope["br"].add(int(road))
-    if fields.get("municipio"):
-        scope["municipio"].add(_normalize_question(str(fields["municipio"])))
+    for field in ("br", "municipio"):
+        if fields.get(field):
+            scope[field].add(_read_value(field, fields[field]))
     return scope
+
+
+def _read_value(field: object, value: object) -> object:
+    """Write a filter or a category the way that the question is read."""
+    text = _normalize_question(str(value))
+    if field == "mes":
+        return (str(MONTH_NAMES.index(text) + 1) if text in MONTH_NAMES else text).zfill(2)
+    if field == "br":
+        digits = re.sub(r"\D", "", text)
+        return int(digits) if digits else text
+    return text if field == "municipio" else value
 
 
 def _find_unsupported_request(

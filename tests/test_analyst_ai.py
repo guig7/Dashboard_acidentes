@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
 
 from analyst_ai import (
     AnalystAIError,
@@ -26,6 +26,7 @@ from analyst_ai import (
 )
 from analyst_queries import SOURCE
 from data_schema import RECORD_FILTER_FIELDS
+from evaluate_analyst import _covers_expected_result
 from record_queries import RecordScopeError, analyze_records
 
 
@@ -124,7 +125,10 @@ class AnalystAITests(unittest.TestCase):
 
                 if expected["supported"]:
                     self.assertEqual(result["status"], "respondida")
-                    self.assertEqual(result["resultado"], expected["result"])
+                    # Rankings may bring more rows than the reference, as in the evaluator.
+                    self.assertTrue(
+                        _covers_expected_result(result["resultado"], expected), result["resultado"]
+                    )
                     self.assertEqual(result["fonte"], SOURCE)
                     self.assertTrue(result["resposta"])
                     self.assertEqual(result["resposta"], "Resposta baseada nos dados consultados.")
@@ -559,6 +563,10 @@ class AnalystAITests(unittest.TestCase):
             ("Mortes na BR 101 em 2022", "consultar_resumo", {"ano": 2022}, "BR-101"),
             ("Mortes em SP e MG", "consultar_resumo", {"uf": "SP"}, "MG"),
             ("Causas entre 2020 e 2022", "listar_causas", {}, "2020, 2022"),
+            # A ranking that does not return the state says nothing about it.
+            ("AC ou RR: quem teve mais mortes?", "consultar_distribuicao", {
+                "dimensao": "uf", "metrica": "mortes", "por_pagina": 5,
+            }, "AC, RR"),
         ):
             with self.subTest(question=question):
                 result, _ = self._ask(question, [[(name, arguments)]] * 2, ())
@@ -572,9 +580,14 @@ class AnalystAITests(unittest.TestCase):
                 "metrica": "acidentes", "ano_inicio": 2019, "ano_fim": 2021,
             }),
             ("MG ou SP teve mais mortes?", "consultar_distribuicao", {
-                "dimensao": "uf", "metrica": "mortes",
+                "dimensao": "uf", "metrica": "mortes", "por_pagina": 27,
             }),
             ("Como comparar dados para um trabalho sobre acidentes?", "consultar_resumo", {}),
+            # A city whose name contains the name of another state.
+            ("Acidentes em Paraíba do Sul em 2023", "analisar_registros", {
+                "ano": 2023, "uf": "RJ", "filtros": {"municipio": "Paraíba do Sul"},
+                "agrupar_por": "br",
+            }),
             ("Acidentes de 01/01/2023 a 05/01/2023 no Acre", "analisar_registros", {
                 "uf": "AC", "data_inicio": "01/01/2023", "data_fim": "05/01/2023",
                 "agrupar_por": "municipio",
@@ -583,6 +596,16 @@ class AnalystAITests(unittest.TestCase):
             with self.subTest(question=question):
                 result, _ = self._ask(question, [[(name, arguments)]])
                 self.assertEqual(result["status"], "respondida")
+
+    def test_ranking_returns_more_than_the_leader(self):
+        result, _ = self._ask("Mais acidentes de dia ou de noite em 2024?", [[
+            ("consultar_distribuicao", {
+                "ano": 2024, "dimensao": "fase_dia", "metrica": "acidentes", "por_pagina": 1,
+            }),
+        ]])
+        self.assertEqual(
+            [row["valor"] for row in result["resultado"][:2]], ["Pleno dia", "Plena Noite"]
+        )
 
     def test_invalid_arguments_are_returned_to_the_model_once(self):
         wrong, right = {"ano": 2023, "uf": "Bahia"}, {"ano": 2023, "uf": "BA"}
