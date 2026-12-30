@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-from d1_record_queries import analyze_d1_records
+from d1_record_queries import analyze_d1_records, has_swapped_dates, uses_dates
 from data_schema import RECORD_COLUMNS
 from record_queries import RecordValidationError
 from build_d1_seed import SeedWriter, _row_values, export_seed
@@ -138,6 +138,40 @@ class D1RecordQueryTests(unittest.TestCase):
             dict(row)
             for row in self.connection.execute(sql, parameters).fetchall()
         ]
+
+    def test_dates_of_the_first_load_are_corrected_in_the_query(self):
+        for identifier, weekday in (("2", "segunda-feira"), ("3", "quarta-feira")):
+            self.connection.execute(
+                "UPDATE records SET dia_semana = ? WHERE id = ?", (weekday, identifier)
+            )
+        base = {"operacao": "analisar_registros"}
+        queries = [
+            {**base, "ano": 2023, "filtros": {"mes": "3"}},
+            {**base, "ano": 2023, "agrupar_por": "mes"},
+            {**base, "ano": 2023, "agrupar_por": "data_inversa"},
+            {**base, "uf": "SP", "filtros": {"data_inversa": "01/03/2023"}},
+            {**base, "uf": "MG", "data_inicio": "02/01/2023", "data_fim": "31/01/2023"},
+        ]
+        expected = [analyze_d1_records(query, self._execute) for query in queries]
+        self.assertEqual([item["total_registros"] for item in expected], [1, 3, 3, 1, 1])
+        self.assertFalse(has_swapped_dates(self._execute))
+
+        # The first load stored the month as the day whenever the day was 12 or less.
+        self.connection.execute("""
+            UPDATE records SET
+                mes = substr(data_iso, 9, 2),
+                data_inversa = substr(data_iso, 6, 2) || '/' || substr(data_iso, 9, 2)
+                    || '/' || substr(data_iso, 1, 4),
+                data_iso = substr(data_iso, 1, 5) || substr(data_iso, 9, 2)
+                    || '-' || substr(data_iso, 6, 2)
+        """)
+        self.assertTrue(has_swapped_dates(self._execute))
+        for query, result in zip(queries, expected):
+            with self.subTest(query=query):
+                self.assertTrue(uses_dates(query))
+                self.assertNotEqual(analyze_d1_records(query, self._execute), result)
+                self.assertEqual(analyze_d1_records(query, self._execute, True), result)
+        self.assertFalse(uses_dates({**base, "ano": 2023, "agrupar_por": "uf"}))
 
     def test_group_query_preserves_scope_filters_and_metrics(self):
         result = analyze_d1_records(

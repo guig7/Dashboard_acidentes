@@ -23,7 +23,7 @@ from analyst_queries import (
     source_for_backend,
 )
 from data_schema import ANALYTIC_DIMENSIONS
-from d1_record_queries import analyze_d1_records
+from d1_record_queries import analyze_d1_records, has_swapped_dates, uses_dates
 from record_queries import (
     RecordDataError,
     RecordValidationError,
@@ -35,6 +35,7 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 _summary_cache = None
 _record_manifest_cache = None
+_swapped_dates_cache = None
 
 YEARS = {str(year) for year in range(2017, 2025)}
 STATES = {
@@ -156,10 +157,16 @@ def analyze_prepared_records(query, telemetry=None):
                         (time.perf_counter() - started_at) * 1000
                     )
 
+        global _swapped_dates_cache
         if telemetry is not None:
             telemetry["record_backend"] = "d1"
+        swapped_dates = False
+        if uses_dates(query):
+            if _swapped_dates_cache is None:
+                _swapped_dates_cache = has_swapped_dates(execute_d1)
+            swapped_dates = _swapped_dates_cache
         return {
-            **analyze_d1_records(query, execute_d1),
+            **analyze_d1_records(query, execute_d1, swapped_dates),
             "backend": "Cloudflare D1",
         }
     if telemetry is not None:

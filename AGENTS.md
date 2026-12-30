@@ -40,6 +40,7 @@ Não afirmar causalidade, previsão de acidentes ou risco por rodovia/grupo sem 
 - Workers Observability está configurado. As inferências passam pelo AI Gateway `default`, configurado na chamada `AI.run` em `src/worker.py`; armazenamento próprio de conversas e orçamento global rígido de tokens/custo não estão implementados.
 - `tests/fixtures/analyst_questions.json` é o conjunto versionado de referência. `tools/evaluate_analyst.py` mede ferramenta, filtros, resultado/recusa e latência contra o Worker real; não alegar qualidade antes de executar a avaliação.
 - Cada pergunta gera um evento `analyst_request` estruturado com latência, status, chamadas de IA e consultas D1, sem prompt nem IP. Workers Observability e AI Gateway `default` estão configurados; armazenamento de conversas e orçamento global rígido ainda não estão implementados.
+- O D1 publicado tem dia e mês trocados na origem; `has_swapped_dates` detecta e a consulta corrige. Não usar `mes`, `data_iso` ou `data_inversa` do D1 diretamente em SQL novo.
 - RAG/Vectorize pode servir documentos de metodologia, não substituir consultas estruturadas para totais.
 
 ## Arquivos sincronizados e dados

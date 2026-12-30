@@ -14,6 +14,10 @@ O comando faz uma chamada real ao Worker para cada caso. Por padrão, aguarda 13
 
 O fixture deve ser atualizado quando a fonte dos dados mudar. Atualize os valores esperados a partir dos dados preparados, registre o recorte utilizado e mantenha variações de redação, erros simples de digitação e casos negativos para previsão futura e cálculos de risco sem dados de exposição.
 
+## Datas trocadas na primeira carga do D1
+
+A primeira carga do D1 gravou dia e mês trocados quando ambos cabiam em um mês. O Worker compara uma amostra de datas com o dia da semana registrado pela PRF e, ao detectar a troca, corrige as datas dentro da própria consulta (`has_swapped_dates` em `src/d1_record_queries.py`). Em um banco carregado com o exportador atual, a detecção não encontra a troca e nada é ajustado. Recarregar o banco é, portanto, opcional.
+
 ## Provisionar outro banco D1
 
 A implantação publicada já usa o banco D1 `dashboard-acidentes-prf`, vinculado como `DB` em `wrangler.jsonc`. A carga conferida contém 547.347 registros e 547.347 IDs únicos. Os passos abaixo se destinam a criar uma cópia em outro ambiente, não a recriar o banco que atende ao site.

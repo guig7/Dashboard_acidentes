@@ -317,6 +317,28 @@ class WorkerAITests(unittest.TestCase):
         self.assertIn("ano = ?", calls[0][0])
         self.assertIn("uf_norm = ?", calls[0][0])
 
+    def test_swapped_dates_of_d1_are_detected_once_and_only_when_needed(self):
+        env = fake_env(DB=object())
+        client = self.worker.app.test_client()
+        with (
+            patch.object(self.worker, "_swapped_dates_cache", None),
+            patch.object(self.worker, "load_summaries", return_value={}),
+            patch.object(self.worker, "has_swapped_dates", return_value=True) as detect,
+            patch.object(self.worker, "analyze_d1_records", return_value={
+                "filtros": {}, "resultado": [],
+            }) as analyze,
+        ):
+            for filters in ({"br": "101"}, {"mes": "11"}, {"data_inversa": "05/02/2023"}):
+                response = client.post(
+                    "/api/analista/consulta",
+                    json={"operacao": "analisar_registros", "ano": 2023, "filtros": filters,
+                          "agrupar_por": "uf"},
+                    environ_overrides={"workers.env": env},
+                )
+                self.assertEqual(response.status_code, 200)
+        self.assertEqual([call.args[2] for call in analyze.call_args_list], [False, True, True])
+        self.assertEqual(detect.call_count, 1)
+
     def test_errors_are_always_json_in_portuguese(self):
         client = self.worker.app.test_client()
         with (
