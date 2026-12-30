@@ -29,7 +29,7 @@ MAX_ANALYSIS_RESULTS = 10
 MAX_FILTER_INTEGER = 1_000_000
 DEFAULT_ANALYSIS_LIMIT = 5
 _PARTITION_PATH = re.compile(r"year_(?:20(?:1[7-9]|2[0-4])|unknown)/uf_(?:[A-Z]{2}|unknown)\Z")
-_MONTH_NAMES = (
+MONTH_NAMES = (
     "janeiro", "fevereiro", "marco", "abril", "maio", "junho",
     "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
 )
@@ -544,7 +544,7 @@ def _canonical_filter(field: str, value: str) -> str:
         return f"{int(match[1]):02d}:00"
     elif field in RECORD_FIELD_VALUES:
         if field == "mes":
-            text = f"{_MONTH_NAMES.index(text) + 1 if text in _MONTH_NAMES else text:0>2}"
+            text = f"{MONTH_NAMES.index(text) + 1 if text in MONTH_NAMES else text:0>2}"
         labels = {label: _normalize_text(label) for label in RECORD_FIELD_VALUES[field]}
         matches = [label for label, name in labels.items() if name == text] or [
             label for label, name in labels.items() if text in re.split(r"\W+", name)

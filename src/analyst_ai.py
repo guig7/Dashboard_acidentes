@@ -28,7 +28,12 @@ from data_schema import (
     RECORD_INTEGER_FIELDS,
     RECORD_OUTPUT_FIELDS,
 )
-from record_queries import RecordDataError, RecordScopeError, RecordValidationError
+from record_queries import (
+    MONTH_NAMES,
+    RecordDataError,
+    RecordScopeError,
+    RecordValidationError,
+)
 
 MODEL_ID = "@cf/zai-org/glm-4.7-flash"
 MAX_QUESTION_LENGTH = 500
@@ -85,6 +90,11 @@ _CLARIFICATIONS = {
         "o total de acidentes, o total de mortes ou a taxa de severidade (mortes por "
         "acidente). Refaça a pergunta com o critério escolhido."
     ),
+    "mes": (
+        "Não consegui aplicar o mês da pergunta à consulta, então prefiro não responder com "
+        "números de outro período. Refaça a pergunta de forma mais direta, por exemplo: "
+        "‘Quantos acidentes houve em novembro de 2023 em MG?’."
+    ),
 }
 
 # Patterns below run on the question without accents and in lowercase.
@@ -111,6 +121,30 @@ _FULL_PERIOD = re.compile(
 )
 _STATE_FILTER = re.compile(rf"\b(?:em|no|na) ({'|'.join(_STATE_ENUM).lower()})\b")
 _ROAD_FILTER = re.compile(r"\bbr ?-? ?(\d{1,3})\b")
+_STATE_NAMES = {
+    "acre": "AC", "alagoas": "AL", "amapa": "AP", "amazonas": "AM", "bahia": "BA",
+    "ceara": "CE", "distrito federal": "DF", "espirito santo": "ES", "goias": "GO",
+    "maranhao": "MA", "mato grosso do sul": "MS", "mato grosso": "MT",
+    "minas gerais": "MG", "para": "PA", "paraiba": "PB", "parana": "PR",
+    "pernambuco": "PE", "piaui": "PI", "rio de janeiro": "RJ",
+    "rio grande do norte": "RN", "rio grande do sul": "RS", "rondonia": "RO",
+    "roraima": "RR", "santa catarina": "SC", "sao paulo": "SP", "sergipe": "SE",
+    "tocantins": "TO",
+}
+_NAMED_STATE_FILTER = re.compile(
+    rf"\b(?:em|no|na) ({'|'.join([*_STATE_NAMES, *_STATE_ENUM]).lower()})\b"
+)
+_MONTH = re.compile(rf"\b({'|'.join(MONTH_NAMES)})\b")
+_ANY_MONTH = re.compile(rf"\b(?:mes(?:es)?|mensa(?:l|is)|{'|'.join(MONTH_NAMES)})\b")
+# Words that add no filter to the total of one month.
+_MONTH_NEUTRAL_WORDS = frozenset(
+    """
+    a as com da das de do dos e em houve na nas no nos o os teve tiveram foram ha
+    acidente acidentes morte mortes mortos obito obitos ferido feridos
+    aconteceram ocorreram registrada registradas registrado registrados
+    base brasil federais mes numero prf qual quantidade quantas quantos rodovias total
+    """.split()
+)
 # Words that add no filter to a cause ranking. Any other word means that the question
 # has something these fixed queries would silently ignore.
 _NEUTRAL_WORDS = frozenset(
@@ -338,6 +372,11 @@ _SYSTEM_PROMPT = (
     "detalhes de ocorrências. Para amostras ou buscas de registros, informe ano ou UF, "
     "prefira ambos; para agregações de todo o período, use filtro exato e agrupamento "
     "em uma única chamada. Use data_inicio/data_fim ou km_min/km_max para faixas. "
+    "Nunca ignore um mês citado na pergunta: consultar_resumo, consultar_serie, "
+    "comparar_estados e listar_causas não filtram por mês. Para totais de um mês ou "
+    "comparação entre meses, no máximo com ano e UF, use consultar_distribuicao com "
+    "dimensao='mes' e por_pagina=10. Para cruzar o mês com outros campos, use "
+    "analisar_registros com o filtro mes. "
     "Use agrupar_por para "
     "comparar vários valores dentro do recorte; sem agrupamento, selecione em campos "
     "apenas as colunas úteis. Para perguntas gerais sem recorte, prefira as distribuições "
@@ -448,14 +487,7 @@ def analyze_question(
 ) -> dict[str, object]:
     fast_path = _resolve_common_question(question)
     if fast_path and fast_path[0] == "esclarecimento":
-        return {
-            "status": "esclarecimento",
-            "resposta": fast_path[1],
-            "consulta": None,
-            "resultado": None,
-            "consultas": [],
-            "fonte": SOURCE,
-        }
+        return _clarification(fast_path[1])
 
     if fast_path:
         tool_selections = [fast_path]
@@ -474,8 +506,16 @@ def analyze_question(
     if any(name == "recusar_pergunta" for name, _ in tool_selections):
         raise AnalystAIError("Workers AI misturou recusa e consultas.")
 
+    asked_months = _find_months(question)
     consultations = []
     for tool_name, arguments in tool_selections:
+        if (
+            tool_name == "consultar_distribuicao"
+            and arguments.get("dimensao") == "mes"
+            and (asked_months or arguments.get("por_pagina") != 1)
+        ):
+            # The ranking is sorted by metric, so a short page could leave a month out.
+            arguments = {**arguments, "pagina": 1, "por_pagina": len(MONTH_NAMES)}
         if tool_name not in _TOOLS_BY_NAME or tool_name == "recusar_pergunta":
             raise AnalystAIError("Workers AI selecionou uma operação desconhecida.")
         try:
@@ -508,7 +548,14 @@ def analyze_question(
         })
         consultations.append(consultation)
 
-    if fast_path and fast_path[0] == "consultar_distribuicao":
+    if _ANY_MONTH.search(_without_state_names(question)) and not any(
+        _uses_month(consultation) for consultation in consultations
+    ):
+        return _clarification("mes")
+
+    if fast_path and asked_months:
+        answer = _format_month_totals(consultations[0], asked_months[0])
+    elif fast_path and fast_path[0] == "consultar_distribuicao":
         answer = _format_cause_death_ranking(consultations[0])
     elif fast_path and fast_path[0] == "analisar_registros":
         answer = _format_filtered_cause_ranking(consultations[0])
@@ -552,6 +599,9 @@ def _resolve_common_question(
     unsupported = _find_unsupported_request(normalized)
     if unsupported is not None:
         return unsupported
+    month_query = _resolve_month_question(normalized)
+    if month_query is not None:
+        return month_query
 
     asks_about_deaths = bool(re.search(r"\b(?:mort\w*|obitos?)\b", normalized))
     if not re.search(r"\bcausas?\b", normalized) or not re.search(
@@ -594,6 +644,62 @@ def _resolve_common_question(
     return None
 
 
+def _resolve_month_question(
+    normalized: str,
+) -> tuple[str, Mapping[str, object]] | None:
+    """Read the total of one month from the prepared distribution."""
+    remaining = _FULL_PERIOD.sub(" ", normalized)
+    states = _NAMED_STATE_FILTER.findall(remaining)
+    remaining = _NAMED_STATE_FILTER.sub(" ", remaining, count=1)
+    months = _MONTH.findall(remaining)
+    years = _YEAR.findall(remaining)
+    for pattern in (_MONTH, _YEAR):
+        remaining = pattern.sub(" ", remaining, count=1)
+    words = set(re.findall(r"\w+", remaining))
+    metrics = {
+        "mortes": r"mort\w*|obitos?",
+        "feridos": r"feridos?",
+        "acidentes": r"acidentes?",
+    }
+    asked = [
+        metric for metric, pattern in metrics.items()
+        if any(re.fullmatch(pattern, word) for word in words)
+    ]
+    if len(months) != 1 or not asked or not _MONTH_NEUTRAL_WORDS.issuperset(words):
+        return None
+
+    arguments: dict[str, object] = {"dimensao": "mes", "metrica": asked[0]}
+    if years:
+        arguments["ano"] = int(years[0])
+    if states:
+        arguments["uf"] = _STATE_NAMES.get(states[0], states[0].upper())
+    return ("consultar_distribuicao", arguments)
+
+
+def _without_state_names(question: str) -> str:
+    # "Rio de Janeiro" is a place, not a month.
+    return _normalize_question(question).replace("rio de janeiro", " ")
+
+
+def _find_months(question: str) -> list[str]:
+    """Return the months named in the question, as they appear in the base ("11")."""
+    return [
+        f"{MONTH_NAMES.index(name) + 1:02d}"
+        for name in _MONTH.findall(_without_state_names(question))
+    ]
+
+
+def _uses_month(consultation: Mapping[str, object]) -> bool:
+    filters = cast(Mapping[str, object], consultation["filtros"])
+    fields = filters.get("filtros")
+    return (
+        filters.get("dimensao") == "mes"
+        or filters.get("agrupar_por") in {"mes", "data_inversa"}
+        or any(filters.get(name) is not None for name in ("data_inicio", "data_fim"))
+        or isinstance(fields, Mapping) and bool({"mes", "data_inversa"} & set(fields))
+    )
+
+
 def _find_unsupported_request(
     normalized: str,
 ) -> tuple[str, Mapping[str, object]] | tuple[str, str] | None:
@@ -608,9 +714,9 @@ def _find_unsupported_request(
         return ("recusar_pergunta", {"motivo": "causalidade"})
     if not _CRITERION_TERMS.search(normalized):
         if _IMPACT_TERMS.search(normalized):
-            return ("esclarecimento", _CLARIFICATIONS["impactantes"])
+            return ("esclarecimento", "impactantes")
         if _DANGER_TERMS.search(normalized):
-            return ("esclarecimento", _CLARIFICATIONS["perigo"])
+            return ("esclarecimento", "perigo")
     return None
 
 
@@ -634,6 +740,25 @@ def _format_cause_rows(rows: object, metric: str) -> list[str]:
         and isinstance(row.get("valor"), str)
         and isinstance(row.get(metric), int)
     ]
+
+
+def _format_month_totals(consultation: Mapping[str, object], month: str) -> str:
+    filters = cast(Mapping[str, object], consultation["filtros"])
+    rows = cast(list[Mapping[str, object]], consultation["resultado"])
+    row = next((item for item in rows if item["valor"] == month), None)
+    name = MONTH_NAMES[int(month) - 1].replace("marco", "março")
+    place = f"em {filters['uf']}" if filters["uf"] else "no Brasil"
+    period = (
+        f"Em {name} de {filters['ano']}" if filters["ano"]
+        else f"Somando os meses de {name} de 2017 a 2024"
+    )
+    if row is None:
+        return f"{period}, não há acidentes registrados na base {place}."
+    return (
+        f"{period}, a base registra {_format_count(row['acidentes'], 'acidente', 'acidentes')} "
+        f"{place}, com {_format_count(row['mortes'], 'morte', 'mortes')} e "
+        f"{_format_count(row['feridos'], 'ferido', 'feridos')}."
+    )
 
 
 def _format_cause_death_ranking(
@@ -741,6 +866,17 @@ def _parse_answer_text(response: object) -> str:
     if len(answer) > MAX_ANSWER_LENGTH:
         raise AnalystAIError("Workers AI retornou uma resposta acima do limite permitido.")
     return answer
+
+
+def _clarification(topic: str) -> dict[str, object]:
+    return {
+        "status": "esclarecimento",
+        "resposta": _CLARIFICATIONS[topic],
+        "consulta": None,
+        "resultado": None,
+        "consultas": [],
+        "fonte": SOURCE,
+    }
 
 
 def _refusal(reason: str) -> dict[str, object]:

@@ -1084,6 +1084,356 @@
       }
     },
     {
+      "id": "acidentes-em-novembro",
+      "question": "Acidentes em Novembro",
+      "route": "deterministica",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "dimensao": "mes",
+          "metrica": "acidentes",
+          "por_pagina": 12
+        },
+        "result": [
+          {
+            "valor": "10",
+            "acidentes": 48526,
+            "mortes": 3799,
+            "feridos": 54500,
+            "feridos_leves": 41397,
+            "feridos_graves": 13103,
+            "pessoas": 122211,
+            "ilesos": 49351,
+            "ignorados": 18493,
+            "veiculos": 94942
+          },
+          {
+            "valor": "07",
+            "acidentes": 47520,
+            "mortes": 4141,
+            "feridos": 52617,
+            "feridos_leves": 40037,
+            "feridos_graves": 12580,
+            "pessoas": 123071,
+            "ilesos": 51851,
+            "ignorados": 18662,
+            "veiculos": 95400
+          },
+          {
+            "valor": "09",
+            "acidentes": 47002,
+            "mortes": 3861,
+            "feridos": 51842,
+            "feridos_leves": 39306,
+            "feridos_graves": 12536,
+            "pessoas": 117882,
+            "ilesos": 47880,
+            "ignorados": 18248,
+            "veiculos": 92652
+          },
+          {
+            "valor": "08",
+            "acidentes": 46894,
+            "mortes": 3840,
+            "feridos": 51292,
+            "feridos_leves": 38826,
+            "feridos_graves": 12466,
+            "pessoas": 117129,
+            "ilesos": 47633,
+            "ignorados": 18375,
+            "veiculos": 93193
+          },
+          {
+            "valor": "01",
+            "acidentes": 46524,
+            "mortes": 3701,
+            "feridos": 53720,
+            "feridos_leves": 41487,
+            "feridos_graves": 12233,
+            "pessoas": 122947,
+            "ilesos": 52626,
+            "ignorados": 16322,
+            "veiculos": 89572
+          },
+          {
+            "valor": "03",
+            "acidentes": 46048,
+            "mortes": 3436,
+            "feridos": 49185,
+            "feridos_leves": 37583,
+            "feridos_graves": 11602,
+            "pessoas": 113438,
+            "ilesos": 46964,
+            "ignorados": 17694,
+            "veiculos": 90215
+          },
+          {
+            "valor": "06",
+            "acidentes": 45791,
+            "mortes": 3728,
+            "feridos": 49093,
+            "feridos_leves": 37022,
+            "feridos_graves": 12071,
+            "pessoas": 113655,
+            "ilesos": 47070,
+            "ignorados": 17467,
+            "veiculos": 90722
+          },
+          {
+            "valor": "12",
+            "acidentes": 45761,
+            "mortes": 3702,
+            "feridos": 52814,
+            "feridos_leves": 40448,
+            "feridos_graves": 12366,
+            "pessoas": 119153,
+            "ilesos": 50033,
+            "ignorados": 15522,
+            "veiculos": 87780
+          },
+          {
+            "valor": "05",
+            "acidentes": 45524,
+            "mortes": 3702,
+            "feridos": 49116,
+            "feridos_leves": 37200,
+            "feridos_graves": 11916,
+            "pessoas": 112146,
+            "ilesos": 45904,
+            "ignorados": 17202,
+            "veiculos": 89584
+          },
+          {
+            "valor": "04",
+            "acidentes": 44247,
+            "mortes": 3355,
+            "feridos": 48525,
+            "feridos_leves": 37118,
+            "feridos_graves": 11407,
+            "pessoas": 109932,
+            "ilesos": 45212,
+            "ignorados": 16323,
+            "veiculos": 86191
+          },
+          {
+            "valor": "02",
+            "acidentes": 43586,
+            "mortes": 3139,
+            "feridos": 47554,
+            "feridos_leves": 36769,
+            "feridos_graves": 10785,
+            "pessoas": 109150,
+            "ilesos": 46083,
+            "ignorados": 15892,
+            "veiculos": 84254
+          },
+          {
+            "valor": "11",
+            "acidentes": 39924,
+            "mortes": 3231,
+            "feridos": 44312,
+            "feridos_leves": 33604,
+            "feridos_graves": 10708,
+            "pessoas": 100153,
+            "ilesos": 40843,
+            "ignorados": 14954,
+            "veiculos": 78358
+          }
+        ]
+      }
+    },
+    {
+      "id": "mortes-novembro-2023-mg",
+      "question": "Quantas mortes houve em novembro de 2023 em Minas Gerais?",
+      "route": "deterministica",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "ano": 2023,
+          "uf": "MG",
+          "dimensao": "mes",
+          "metrica": "mortes",
+          "por_pagina": 12
+        },
+        "result": [
+          {
+            "valor": "06",
+            "acidentes": 739,
+            "mortes": 80,
+            "feridos": 888,
+            "feridos_leves": 675,
+            "feridos_graves": 213,
+            "pessoas": 2083,
+            "ilesos": 862,
+            "ignorados": 318,
+            "veiculos": 1485
+          },
+          {
+            "valor": "10",
+            "acidentes": 834,
+            "mortes": 73,
+            "feridos": 1134,
+            "feridos_leves": 881,
+            "feridos_graves": 253,
+            "pessoas": 2213,
+            "ilesos": 695,
+            "ignorados": 375,
+            "veiculos": 1624
+          },
+          {
+            "valor": "08",
+            "acidentes": 745,
+            "mortes": 70,
+            "feridos": 928,
+            "feridos_leves": 694,
+            "feridos_graves": 234,
+            "pessoas": 1994,
+            "ilesos": 724,
+            "ignorados": 354,
+            "veiculos": 1466
+          },
+          {
+            "valor": "12",
+            "acidentes": 905,
+            "mortes": 65,
+            "feridos": 1243,
+            "feridos_leves": 971,
+            "feridos_graves": 272,
+            "pessoas": 2624,
+            "ilesos": 1028,
+            "ignorados": 390,
+            "veiculos": 1725
+          },
+          {
+            "valor": "03",
+            "acidentes": 728,
+            "mortes": 64,
+            "feridos": 942,
+            "feridos_leves": 687,
+            "feridos_graves": 255,
+            "pessoas": 1951,
+            "ilesos": 719,
+            "ignorados": 314,
+            "veiculos": 1440
+          },
+          {
+            "valor": "07",
+            "acidentes": 814,
+            "mortes": 64,
+            "feridos": 1159,
+            "feridos_leves": 898,
+            "feridos_graves": 261,
+            "pessoas": 2313,
+            "ilesos": 809,
+            "ignorados": 366,
+            "veiculos": 1680
+          },
+          {
+            "valor": "01",
+            "acidentes": 734,
+            "mortes": 56,
+            "feridos": 1004,
+            "feridos_leves": 755,
+            "feridos_graves": 249,
+            "pessoas": 2084,
+            "ilesos": 781,
+            "ignorados": 315,
+            "veiculos": 1390
+          },
+          {
+            "valor": "09",
+            "acidentes": 731,
+            "mortes": 56,
+            "feridos": 944,
+            "feridos_leves": 708,
+            "feridos_graves": 236,
+            "pessoas": 1952,
+            "ilesos": 676,
+            "ignorados": 360,
+            "veiculos": 1473
+          },
+          {
+            "valor": "11",
+            "acidentes": 723,
+            "mortes": 56,
+            "feridos": 988,
+            "feridos_leves": 758,
+            "feridos_graves": 230,
+            "pessoas": 1962,
+            "ilesos": 692,
+            "ignorados": 285,
+            "veiculos": 1419
+          },
+          {
+            "valor": "04",
+            "acidentes": 742,
+            "mortes": 54,
+            "feridos": 926,
+            "feridos_leves": 733,
+            "feridos_graves": 193,
+            "pessoas": 1990,
+            "ilesos": 760,
+            "ignorados": 284,
+            "veiculos": 1382
+          },
+          {
+            "valor": "05",
+            "acidentes": 718,
+            "mortes": 53,
+            "feridos": 919,
+            "feridos_leves": 694,
+            "feridos_graves": 225,
+            "pessoas": 1971,
+            "ilesos": 749,
+            "ignorados": 313,
+            "veiculos": 1402
+          },
+          {
+            "valor": "02",
+            "acidentes": 594,
+            "mortes": 35,
+            "feridos": 711,
+            "feridos_leves": 546,
+            "feridos_graves": 165,
+            "pessoas": 1545,
+            "ilesos": 574,
+            "ignorados": 291,
+            "veiculos": 1174
+          }
+        ]
+      }
+    },
+    {
+      "id": "mes-com-mais-acidentes-2023",
+      "question": "Em qual mês de 2023 houve mais acidentes?",
+      "expected": {
+        "supported": true,
+        "operation": "consultar_distribuicao",
+        "parameters": {
+          "ano": 2023,
+          "dimensao": "mes",
+          "metrica": "acidentes",
+          "por_pagina": 1
+        },
+        "result": [
+          {
+            "valor": "12",
+            "acidentes": 6614,
+            "mortes": 551,
+            "feridos": 7993,
+            "feridos_leves": 6109,
+            "feridos_graves": 1884,
+            "pessoas": 18013,
+            "ilesos": 7581,
+            "ignorados": 2434,
+            "veiculos": 13105
+          }
+        ]
+      }
+    },
+    {
       "id": "acidentes-mais-impactantes",
       "question": "Quais os acidentes mais impactantes?",
       "route": "deterministica",

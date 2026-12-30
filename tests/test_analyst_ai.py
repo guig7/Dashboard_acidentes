@@ -410,6 +410,8 @@ class AnalystAITests(unittest.TestCase):
                 if expected["supported"]:
                     self.assertEqual(result["status"], "respondida")
                     self.assertEqual(result["resultado"], expected["result"])
+                    if expected["parameters"].get("dimensao") == "mes":
+                        continue
                     self.assertIn(expected["result"][0]["valor"], result["resposta"])
                     self.assertIn("causalidade", result["resposta"])
                 else:
@@ -432,6 +434,85 @@ class AnalystAITests(unittest.TestCase):
         ):
             with self.subTest(question=question):
                 self.assertIsNone(_resolve_common_question(question))
+
+    def test_month_totals_come_from_the_prepared_distribution(self):
+        for question, year, state, month in (
+            ("Acidentes em Novembro", None, None, "11"),
+            ("Quantos acidentes e mortes houve em março de 2023?", 2023, None, "03"),
+            ("total de feridos em janeiro de 2022 no Rio de Janeiro", 2022, "RJ", "01"),
+            ("Quantos acidentes em novembro de 2017 a 2024 em MG?", None, "MG", "11"),
+            ("Mortes em dezembro no Mato Grosso do Sul", None, "MS", "12"),
+        ):
+            with self.subTest(question=question):
+                result = analyze_question(
+                    question,
+                    self.summaries,
+                    lambda _options: self.fail("A pergunta não deveria chegar ao modelo."),
+                    distribution_loader=self._load_distribution,
+                )
+                row = next(
+                    item for item in self._load_distribution(year, state, "mes")
+                    if item["valor"] == month
+                )
+                self.assertEqual(result["consulta"]["filtros"]["ano"], year)
+                self.assertEqual(result["consulta"]["filtros"]["uf"], state)
+                for field in ("acidentes", "mortos", "feridos"):
+                    self.assertIn(f"{row[field]:,}".replace(",", "."), result["resposta"])
+
+    def test_month_questions_with_other_conditions_reach_the_model(self):
+        for question in (
+            "Acidentes em novembro na BR-101",
+            "Acidentes em 15 de novembro de 2023",
+            "Acidentes em novembro e dezembro",
+            "Acidentes entre março e junho de 2023",
+            "Acidentes em novembro de 2022 e 2023",
+            "Acidentes em novembro em Curitiba",
+            "Feridos graves em novembro",
+            "Quais as principais causas em novembro?",
+            "Quantos acidentes no Rio de Janeiro em 2023?",
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(_resolve_common_question(question))
+
+    def test_answer_is_withheld_when_the_model_drops_the_month(self):
+        def ask(question, name, arguments):
+            return analyze_question(
+                question,
+                self.summaries,
+                lambda options: (
+                    {"tool_calls": [{"name": name, "arguments": arguments}]}
+                    if "tools" in options else {"response": "Resposta do modelo."}
+                ),
+                distribution_loader=self._load_distribution,
+                record_analyzer=self._analyze_records,
+            )
+
+        series = ("consultar_serie", {"metrica": "acidentes"})
+        for question in (
+            "Acidentes em novembro na BR-101",
+            "Como foram os acidentes por mês?",
+            "Evolução mensal das mortes",
+        ):
+            with self.subTest(question=question):
+                result = ask(question, *series)
+                self.assertEqual(result["status"], "esclarecimento")
+                self.assertIn("mês", result["resposta"])
+                self.assertEqual(result["consultas"], [])
+
+        for question, name, arguments in (
+            ("Como variaram os acidentes no Rio de Janeiro?", *series),
+            ("Acidentes na BR-364 em novembro de 2023 no Acre", "analisar_registros", {
+                "ano": 2023, "uf": "AC", "filtros": {"br": "364", "mes": "11"},
+                "agrupar_por": "municipio",
+            }),
+            ("Compare novembro e dezembro de 2023", "consultar_distribuicao", {
+                "ano": 2023, "dimensao": "mes", "metrica": "acidentes", "por_pagina": 2,
+            }),
+        ):
+            with self.subTest(question=question):
+                result = ask(question, name, arguments)
+                self.assertEqual(result["status"], "respondida")
+        self.assertEqual(len(result["resultado"]), 12)
 
     def test_questions_the_data_cannot_answer_are_refused_before_the_model(self):
         for question, reason in (
