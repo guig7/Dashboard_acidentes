@@ -609,6 +609,53 @@ class AnalystAITests(unittest.TestCase):
                     "filtros": {"ano": 2024, "ufs": states, "metrica": "acidentes"},
                 })
 
+    def test_slips_of_the_model_are_repaired(self):
+        road = "Na BR-101 em Santa Catarina, qual tipo de acidente foi mais registrado em 2022?"
+        right = {"ano": 2022, "uf": "SC", "filtros": {"br": "101"}, "agrupar_por": "tipo_acidente"}
+        expected, _ = self._ask(road, [[("analisar_registros", right)]])
+        for changes in (
+            {"uf": "Santa Catarina"},
+            {"uf": None, "filtros": {"br": "101", "uf": "SC", "municipio": None}},
+            {"filtros": {}, "br": "101"},
+            {"campos": ["tipo_acidente"]},
+            {"filtros": {"br": "101", "mes": "12"}},
+        ):
+            with self.subTest(changes=changes):
+                result, _ = self._ask(road, [[("analisar_registros", {**right, **changes})]])
+                self.assertEqual(result["consulta"], expected["consulta"])
+                self.assertEqual(result["resultado"], expected["resultado"])
+
+        result, _ = self._ask("Quantas mortes na Bahia?", [
+            [("consultar_resumo", {"ano": 2024, "uf": "BA", "metrica": "mortes"})],
+        ])
+        self.assertEqual(result["consulta"]["filtros"], {"ano": None, "uf": "BA"})
+
+    def test_dates_asked_in_other_words_are_kept(self):
+        for question, arguments in (
+            ("Causas no natal de 2023 no AC", {"filtros": {"mes": "12"}}),
+            ("Causas no AC em 12/2023", {"filtros": {"mes": "12"}}),
+            ("Causas no último ano da base no AC", {}),
+        ):
+            with self.subTest(question=question):
+                result, _ = self._ask(question, [[("analisar_registros", {
+                    "ano": 2023, "uf": "AC", "agrupar_por": "causa_acidente", **arguments,
+                })]])
+                self.assertEqual(result["consulta"]["filtros"]["ano"], 2023)
+                self.assertEqual(
+                    result["consulta"]["filtros"]["filtros"], arguments.get("filtros", {})
+                )
+
+    def test_model_that_gives_up_too_early_is_asked_again(self):
+        refusal = [("recusar_pergunta", {"motivo": "dados_insuficientes"})]
+        plan = [("consultar_resumo", {"ano": 2022})]
+        result, prompts = self._ask("Quantos acidentes em 2022?", [refusal, plan])
+        self.assertEqual(result["status"], "respondida")
+        self.assertIn("Só recuse se", prompts[1][1]["content"])
+        result, _ = self._ask("Acidentes com unicórnios", [refusal, refusal], ())
+        self.assertEqual(result["motivo"], "dados_insuficientes")
+        result, _ = self._ask("Quem ganhou o jogo de ontem?", [refusal], ())
+        self.assertEqual(result["motivo"], "dados_insuficientes")
+
     def test_ranking_returns_more_than_the_leader(self):
         result, _ = self._ask("Mais acidentes de dia ou de noite em 2024?", [[
             ("consultar_distribuicao", {
@@ -620,7 +667,7 @@ class AnalystAITests(unittest.TestCase):
         )
 
     def test_invalid_arguments_are_returned_to_the_model_once(self):
-        wrong, right = {"ano": 2023, "uf": "Bahia"}, {"ano": 2023, "uf": "BA"}
+        wrong, right = {"ano": 2023, "uf": "XX"}, {"ano": 2023, "uf": "BA"}
         question = "Quantos acidentes na Bahia em 2023?"
         result, prompts = self._ask(
             question, [[("consultar_resumo", wrong)], [("consultar_resumo", right)]]
@@ -718,7 +765,8 @@ class AnalystAITests(unittest.TestCase):
              "Em 2023, os totais de mortes são: BR-116 (741), "),
         ):
             with self.subTest(name=name):
-                result, _ = self._ask("Mostre os totais.", [[(name, arguments)]], ("", ""))
+                question = f"Mostre os totais {arguments.get('ano', '')}."
+                result, _ = self._ask(question, [[(name, arguments)]], ("", ""))
                 self.assertTrue(result["resposta"].startswith(expected), result["resposta"])
 
     def test_results_are_shown_when_the_model_cannot_write_the_answer(self):
@@ -876,7 +924,7 @@ class AnalystAITests(unittest.TestCase):
             }
 
         result = analyze_question(
-            "Quais condições meteorológicas aparecem mais?",
+            "Quais condições meteorológicas aparecem mais em 2023?",
             self.summaries,
             infer,
             distribution_loader=lambda year, state, dimension: (

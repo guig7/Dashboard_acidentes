@@ -122,6 +122,7 @@ _FULL_PERIOD = re.compile(
 _STATE_FILTER = re.compile(rf"\b(?:em|no|na) ({'|'.join(_STATE_ENUM).lower()})\b")
 _ROAD_FILTER = re.compile(r"\bbr ?-? ?(\d{1,3})\b")
 _MIN_RANKING_ROWS = 5
+_RETRIED_REFUSALS = frozenset({"dados_insuficientes", "fora_do_escopo"})
 _IGNORED_FILTERS_ANSWER = (
     "Não consegui aplicar à consulta: {filters}. Prefiro não responder com números de outro "
     "recorte. Refaça a pergunta de forma mais direta, por exemplo: ‘Quantos acidentes houve "
@@ -148,6 +149,13 @@ _STATE_CODE = re.compile(rf"\b(?:{'|'.join(_STATE_ENUM)})\b")
 _NUMBER = re.compile(r"\d+(?:\.\d{3})*(?:,\d+)?")
 _MONTH = re.compile(rf"\b({'|'.join(MONTH_NAMES)})\b")
 _ANY_MONTH = re.compile(rf"\b(?:mes(?:es)?|mensa(?:l|is)|{'|'.join(MONTH_NAMES)})\b")
+# Without any of these words, a month or a year in the query was invented by the model.
+_DATE_WORDS = re.compile(
+    rf"\b(?:mes(?:es)?|mensa(?:l|is)|{'|'.join(MONTH_NAMES)}|verao|outono|inverno|primavera"
+    r"|\w+mestres?|natal|reveillon|carnaval|pascoa|ferias|feriad\w*|festas? \w+)\b"
+    r"|\d ?[/-] ?\d"
+)
+_YEAR_WORDS = re.compile(r"\d{2}|\ban(?:o|os|ual|uais)\b|\b(?:ultim|recent|atual|pandemi|hoje)")
 # Words that add no filter to the total of one month.
 _MONTH_NEUTRAL_WORDS = frozenset(
     """
@@ -523,7 +531,15 @@ def analyze_question(
             reason = arguments.get("motivo")
             if not isinstance(reason, str) or reason not in _REFUSAL_REASONS:
                 raise AnalystAIError("Workers AI retornou um motivo de recusa inválido.")
-            return _refusal(reason)
+            if not (may_retry and reason in _RETRIED_REFUSALS and _is_about_accidents(question)):
+                return _refusal(reason)
+            # The model sometimes gives up on questions that the data can answer.
+            tool_selections = _parse_tool_selections(infer(_with_feedback(
+                options, tool_selections,
+                "a base tem ano, UF, BR, km, município, data, horário, fase do dia, clima, causa, "
+                "tipo e classificação do acidente. Só recuse se nada disso responder à pergunta",
+            )))
+            continue
         if any(name == "recusar_pergunta" for name, _ in tool_selections):
             raise AnalystAIError("Workers AI misturou recusa e consultas.")
 
@@ -611,6 +627,7 @@ def _run_consultations(
             }
         if tool_name not in _TOOLS_BY_NAME or tool_name == "recusar_pergunta":
             raise AnalystAIError("Workers AI selecionou uma operação desconhecida.")
+        arguments = _repair_arguments(question, tool_name, arguments)
         if (
             tool_name == "consultar_distribuicao"
             and arguments.get("dimensao") == "mes"
@@ -643,6 +660,43 @@ def _run_consultations(
         })
         consultations.append(consultation)
     return consultations
+
+
+def _repair_arguments(
+    question: str,
+    tool_name: str,
+    arguments: Mapping[str, object],
+) -> dict[str, object]:
+    """Fix the slips of the model that have a single reading, and drop dates nobody asked for."""
+    repaired = {key: value for key, value in arguments.items() if value not in (None, "")}
+    if tool_name == "analisar_registros" and isinstance(repaired.get("filtros", {}), Mapping):
+        nested = cast(Mapping[str, object], repaired.get("filtros", {}))
+        # A null filter would look for empty fields, which no question asks this way.
+        filters = {key: value for key, value in nested.items() if value not in (None, "")}
+        for key in ("ano", "uf"):
+            if key in filters:
+                repaired.setdefault(key, filters.pop(key))
+                filters.pop(key, None)
+        for key in [key for key in repaired if key in RECORD_FILTER_FIELDS]:
+            filters.setdefault(key, repaired.pop(key))
+        if "mes" in filters and not _DATE_WORDS.search(_normalize_question(question)):
+            del filters["mes"]
+        repaired["filtros"] = filters
+        if "agrupar_por" in repaired:
+            repaired.pop("campos", None)
+
+    def read_state(value: object) -> object:
+        return _STATE_NAMES.get(_normalize_question(value), value) if isinstance(value, str) else value
+
+    if "uf" in repaired:
+        repaired["uf"] = read_state(repaired["uf"])
+    if isinstance(repaired.get("ufs"), list):
+        repaired["ufs"] = [read_state(value) for value in cast(list[object], repaired["ufs"])]
+    if repaired.get("metrica") == "mortos":
+        repaired["metrica"] = "mortes"
+    if "ano" in repaired and not _YEAR_WORDS.search(_normalize_question(question)):
+        del repaired["ano"]
+    return repaired
 
 
 def _with_feedback(
@@ -1037,6 +1091,13 @@ def _find_ignored_filters(
         if missing("br", int(road))
     ]
     return ignored
+
+
+def _is_about_accidents(question: str) -> bool:
+    return bool(re.search(
+        r"\b(?:acident\w*|mort\w*|morr\w*|obitos?|ferid\w*|colis\w*|atropel\w*|capot\w*)\b",
+        _normalize_question(question),
+    ))
 
 
 def _find_states(question: str) -> dict[str, str]:
