@@ -16,6 +16,7 @@ from analyst_ai import (
     MAX_RECORD_TOOL_CALLS,
     MAX_TOOL_CALLS,
     TOOLS,
+    _find_unsupported_numbers,
     _resolve_common_question,
     analyze_question,
     build_answer_options,
@@ -496,11 +497,13 @@ class AnalystAITests(unittest.TestCase):
             with self.subTest(question=question):
                 result = ask(question, *series)
                 self.assertEqual(result["status"], "esclarecimento")
-                self.assertIn("mês", result["resposta"])
+                self.assertIn("Não consegui aplicar", result["resposta"])
                 self.assertEqual(result["consultas"], [])
 
         for question, name, arguments in (
-            ("Como variaram os acidentes no Rio de Janeiro?", *series),
+            ("Como variaram os acidentes no Rio de Janeiro?", "consultar_serie", {
+                "metrica": "acidentes", "uf": "RJ",
+            }),
             ("Acidentes na BR-364 em novembro de 2023 no Acre", "analisar_registros", {
                 "ano": 2023, "uf": "AC", "filtros": {"br": "364", "mes": "11"},
                 "agrupar_por": "municipio",
@@ -513,6 +516,151 @@ class AnalystAITests(unittest.TestCase):
                 result = ask(question, name, arguments)
                 self.assertEqual(result["status"], "respondida")
         self.assertEqual(len(result["resultado"]), 12)
+
+    def _ask(self, question, plans, answers=("Resposta do modelo.",)):
+        """Run a question with scripted plans and answers; return the result and the prompts."""
+        plans, answers, prompts = list(plans), list(answers), []
+
+        def infer(options):
+            prompts.append(options["messages"])
+            if "tools" in options:
+                return {"tool_calls": [{"name": name, "arguments": arguments}
+                                       for name, arguments in plans.pop(0)]}
+            return {"response": answers.pop(0)}
+
+        result = analyze_question(
+            question,
+            self.summaries,
+            infer,
+            distribution_loader=self._load_distribution,
+            record_analyzer=self._analyze_records,
+        )
+        self.assertEqual((plans, answers), ([], []))
+        return result, prompts
+
+    def test_model_corrects_a_plan_that_ignored_a_filter(self):
+        # The published analyst answered this one with the total of Brazil.
+        weather = {"ano": 2023, "dimensao": "condicao_metereologica", "metrica": "acidentes"}
+        result, prompts = self._ask(
+            "Quais condicoes meteorologicas registraram mais acidentes no PR em 2023?",
+            [
+                [("consultar_distribuicao", weather)],
+                [("consultar_distribuicao", {**weather, "uf": "PR"})],
+            ],
+        )
+        self.assertEqual(result["status"], "respondida")
+        self.assertEqual(result["consulta"]["filtros"]["uf"], "PR")
+        self.assertIn("ignoraram parte da pergunta: PR", prompts[1][1]["content"])
+
+    def test_answer_is_withheld_when_a_filter_is_ignored_twice(self):
+        for question, name, arguments, ignored in (
+            ("Acidentes em 2023", "consultar_resumo", {}, "2023"),
+            ("Quantas mortes no Pará?", "consultar_resumo", {}, "PA"),
+            ("Mortes na BR 101 em 2022", "consultar_resumo", {"ano": 2022}, "BR-101"),
+            ("Mortes em SP e MG", "consultar_resumo", {"uf": "SP"}, "MG"),
+            ("Causas entre 2020 e 2022", "listar_causas", {}, "2020, 2022"),
+        ):
+            with self.subTest(question=question):
+                result, _ = self._ask(question, [[(name, arguments)]] * 2, ())
+                self.assertEqual(result["status"], "esclarecimento")
+                self.assertIn(f"aplicar à consulta: {ignored}.", result["resposta"])
+
+    def test_filters_covered_by_the_query_are_not_reported_as_ignored(self):
+        for question, name, arguments in (
+            ("Acidentes de 2017 a 2024", "consultar_resumo", {}),
+            ("Acidentes entre 2019 e 2021", "consultar_serie", {
+                "metrica": "acidentes", "ano_inicio": 2019, "ano_fim": 2021,
+            }),
+            ("MG ou SP teve mais mortes?", "consultar_distribuicao", {
+                "dimensao": "uf", "metrica": "mortes",
+            }),
+            ("Como comparar dados para um trabalho sobre acidentes?", "consultar_resumo", {}),
+            ("Acidentes de 01/01/2023 a 05/01/2023 no Acre", "analisar_registros", {
+                "uf": "AC", "data_inicio": "01/01/2023", "data_fim": "05/01/2023",
+                "agrupar_por": "municipio",
+            }),
+        ):
+            with self.subTest(question=question):
+                result, _ = self._ask(question, [[(name, arguments)]])
+                self.assertEqual(result["status"], "respondida")
+
+    def test_invalid_arguments_are_returned_to_the_model_once(self):
+        wrong, right = {"ano": 2023, "uf": "Bahia"}, {"ano": 2023, "uf": "BA"}
+        question = "Quantos acidentes na Bahia em 2023?"
+        result, prompts = self._ask(
+            question, [[("consultar_resumo", wrong)], [("consultar_resumo", right)]]
+        )
+        self.assertEqual(result["status"], "respondida")
+        self.assertIn("não serve", prompts[1][1]["content"])
+        result, _ = self._ask(question, [[("consultar_resumo", wrong)]] * 2, ())
+        self.assertEqual(result["motivo"], "dados_insuficientes")
+
+    def test_invented_numbers_never_reach_the_reader(self):
+        question, plan = "Quantos acidentes em 2022?", [[("consultar_resumo", {"ano": 2022})]]
+        total = self.summaries["year_2022"]["stats_gerais"]["total_acidentes"]
+        text = f"{total:,}".replace(",", ".")
+        result, prompts = self._ask(
+            question, plan, ("Foram 71.234 acidentes.", f"Foram {text} acidentes.")
+        )
+        self.assertEqual(result["resposta"], f"Foram {text} acidentes.")
+        self.assertIn("71.234", prompts[2][0]["content"])
+
+        result, _ = self._ask(question, plan, ("Foram 71.234.", "Foram 71.235."))
+        self.assertEqual(result["status"], "respondida")
+        self.assertIn(text, result["resposta"])
+        self.assertNotIn("71.23", result["resposta"])
+
+    def test_arithmetic_is_done_before_the_model_writes(self):
+        # The published analyst said that deaths in Bahia rose by 70 from 2017 to 2023.
+        consultations = [{
+            "operacao": "consultar_serie",
+            "filtros": {"uf": "BA", "metrica": "mortes"},
+            "resultado": [
+                {"ano": 2017, "valor": 594}, {"ano": 2018, "valor": 456},
+                {"ano": 2019, "valor": 494}, {"ano": 2023, "valor": 564},
+            ],
+        }]
+        options = build_answer_options("Como variaram as mortes na Bahia?", consultations)
+        facts = json.loads(options["messages"][1]["content"])["calculos"]
+        self.assertIn("mortes em BA, de 2017 para 2023: queda de 30 (5,1%), de 594 para 564", facts)
+        self.assertEqual(
+            _find_unsupported_numbers("Caiu 30 (5,1%), para 564.", "", consultations), []
+        )
+        self.assertEqual(
+            _find_unsupported_numbers("Aumento de 71, ou 40%.", "", consultations), ["71", "40"]
+        )
+
+    def test_comparisons_and_shares_are_calculated(self):
+        for consultation, fact in (
+            ({"operacao": "comparar_estados", "filtros": {"metrica": "mortes"}, "resultado": [
+                {"uf": "PE", "valor": 278}, {"uf": "BA", "valor": 564},
+            ]}, "mortes: BA teve 286 a mais que PE"),
+            ({"operacao": "consultar_distribuicao", "filtros": {}, "total_registros": 1000,
+              "resultado": [{"valor": "Chuva", "acidentes": 125}]},
+             "Chuva: 12,5% dos 1.000 acidentes do recorte"),
+        ):
+            with self.subTest(fact=fact):
+                options = build_answer_options("?", [consultation])
+                self.assertIn(fact, json.loads(options["messages"][1]["content"])["calculos"])
+
+    def test_results_are_shown_when_the_model_cannot_write_the_answer(self):
+        result, _ = self._ask(
+            "Compare as mortes em BA e PE em 2023.",
+            [[("comparar_estados", {"ano": 2023, "ufs": ["BA", "PE"], "metrica": "mortes"})]],
+            ("",),
+        )
+        self.assertEqual(
+            result["resposta"], "Resultado para 2023: BA (total: 564); PE (total: 278)."
+        )
+
+    def test_long_answers_keep_their_whole_sentences(self):
+        answer, _ = self._ask(
+            "Quantos acidentes em 2022?",
+            [[("consultar_resumo", {"ano": 2022})]],
+            ("Uma frase completa. " * 150,),
+        )
+        self.assertLessEqual(len(answer["resposta"]), 2000)
+        self.assertTrue(answer["resposta"].endswith("completa."))
 
     def test_questions_the_data_cannot_answer_are_refused_before_the_model(self):
         for question, reason in (

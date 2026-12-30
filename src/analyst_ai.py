@@ -90,11 +90,6 @@ _CLARIFICATIONS = {
         "o total de acidentes, o total de mortes ou a taxa de severidade (mortes por "
         "acidente). Refaça a pergunta com o critério escolhido."
     ),
-    "mes": (
-        "Não consegui aplicar o mês da pergunta à consulta, então prefiro não responder com "
-        "números de outro período. Refaça a pergunta de forma mais direta, por exemplo: "
-        "‘Quantos acidentes houve em novembro de 2023 em MG?’."
-    ),
 }
 
 # Patterns below run on the question without accents and in lowercase.
@@ -121,6 +116,11 @@ _FULL_PERIOD = re.compile(
 )
 _STATE_FILTER = re.compile(rf"\b(?:em|no|na) ({'|'.join(_STATE_ENUM).lower()})\b")
 _ROAD_FILTER = re.compile(r"\bbr ?-? ?(\d{1,3})\b")
+_IGNORED_FILTERS_ANSWER = (
+    "Não consegui aplicar à consulta: {filters}. Prefiro não responder com números de outro "
+    "recorte. Refaça a pergunta de forma mais direta, por exemplo: ‘Quantos acidentes houve "
+    "em novembro de 2023 em MG?’."
+)
 _STATE_NAMES = {
     "acre": "AC", "alagoas": "AL", "amapa": "AP", "amazonas": "AM", "bahia": "BA",
     "ceara": "CE", "distrito federal": "DF", "espirito santo": "ES", "goias": "GO",
@@ -134,6 +134,12 @@ _STATE_NAMES = {
 _NAMED_STATE_FILTER = re.compile(
     rf"\b(?:em|no|na) ({'|'.join([*_STATE_NAMES, *_STATE_ENUM]).lower()})\b"
 )
+# "para" is a preposition far more often than the state, so it needs "no" or "do".
+_NAMED_STATE = re.compile(
+    rf"\b(?:(?:no|do) (para)|({'|'.join(name for name in _STATE_NAMES if name != 'para')}))\b"
+)
+_STATE_CODE = re.compile(rf"\b(?:{'|'.join(_STATE_ENUM)})\b")
+_NUMBER = re.compile(r"\d+(?:\.\d{3})*(?:,\d+)?")
 _MONTH = re.compile(rf"\b({'|'.join(MONTH_NAMES)})\b")
 _ANY_MONTH = re.compile(rf"\b(?:mes(?:es)?|mensa(?:l|is)|{'|'.join(MONTH_NAMES)})\b")
 # Words that add no filter to the total of one month.
@@ -344,6 +350,8 @@ _SYSTEM_PROMPT = (
     "com dados de 2017 a 2024. Identifique todas as partes da pergunta e selecione "
     "uma chamada de ferramenta para cada parte, com no máximo cinco chamadas. "
     "Não responda apenas a primeira parte de uma pergunta composta. "
+    "Não acrescente consultas de contexto que a pergunta não pediu: uma pergunta simples, "
+    "mesmo com vários filtros, usa uma única chamada com todos eles. "
     "Extraia somente filtros explicitamente pedidos; nunca invente um ano ou UF. "
     "Use consultar_serie para séries anuais das métricas disponíveis. "
     "Use consultar_distribuicao para comparar categorias, inclusive condições meteorológicas "
@@ -397,9 +405,14 @@ _ANSWER_SYSTEM_PROMPT = (
     "claro e respeitoso. Responda a todos os pontos da pergunta em duas a cinco frases, "
     "integrando os resultados das consultas em uma explicação breve e útil. "
     "Use exclusivamente os dados estruturados fornecidos; não invente valores, "
-    "comparações, percentuais ou causas. Preserve os "
+    "comparações, percentuais ou causas. Não faça contas: para variações, diferenças, "
+    "somas e percentuais, use somente as frases de ‘calculos’, sem trocar anos, itens ou o "
+    "sentido (aumento ou queda); se um cálculo não estiver lá, não o cite. Preserve os "
     "números e recortes retornados. Trate causas como causas registradas na base, sem "
-    "afirmar causalidade. Contagens não são medidas de risco sem dados de exposição ao "
+    "afirmar causalidade: escreva que as mortes ‘foram registradas com’ um clima ou uma causa, "
+    "nunca que ele as causou. Cite somente o recorte que está em ‘filtros’. Responda só o que foi "
+    "perguntado e não diga que um item é o maior em outra métrica além da que ordena a "
+    "consulta. Contagens não são medidas de risco sem dados de exposição ao "
     "tráfego e não justificam alertas operacionais. Se algum ponto não estiver respondido "
     "pelos dados, diga isso claramente sem omitir os demais. Não mencione ferramentas ou "
     "detalhes internos. Quando o modo for amostra, diferencie o total encontrado das linhas "
@@ -463,7 +476,11 @@ def build_answer_options(
     consultations: list[dict[str, object]],
 ) -> dict[str, object]:
     context = json.dumps(
-        {"pergunta": question, "consultas": consultations},
+        {
+            "pergunta": question,
+            "consultas": consultations,
+            "calculos": _calculate_facts(consultations),
+        },
         ensure_ascii=False,
     )
     return {
@@ -487,72 +504,43 @@ def analyze_question(
 ) -> dict[str, object]:
     fast_path = _resolve_common_question(question)
     if fast_path and fast_path[0] == "esclarecimento":
-        return _clarification(fast_path[1])
+        return _clarification(_CLARIFICATIONS[fast_path[1]])
 
-    if fast_path:
-        tool_selections = [fast_path]
-    else:
-        options = build_inference_options(question)
-        tool_selections = _parse_tool_selections(infer(options))
+    options = build_inference_options(question)
+    tool_selections = [fast_path] if fast_path else _parse_tool_selections(infer(options))
+    for may_retry in (not fast_path, False):
+        if len(tool_selections) == 1 and tool_selections[0][0] == "recusar_pergunta":
+            _, arguments = tool_selections[0]
+            _check_arguments(arguments, {"motivo"})
+            reason = arguments.get("motivo")
+            if not isinstance(reason, str) or reason not in _REFUSAL_REASONS:
+                raise AnalystAIError("Workers AI retornou um motivo de recusa inválido.")
+            return _refusal(reason)
+        if any(name == "recusar_pergunta" for name, _ in tool_selections):
+            raise AnalystAIError("Workers AI misturou recusa e consultas.")
 
-    if len(tool_selections) == 1 and tool_selections[0][0] == "recusar_pergunta":
-        _, arguments = tool_selections[0]
-        _check_arguments(arguments, {"motivo"})
-        reason = arguments.get("motivo")
-        if not isinstance(reason, str) or reason not in _REFUSAL_REASONS:
-            raise AnalystAIError("Workers AI retornou um motivo de recusa inválido.")
-        return _refusal(reason)
-
-    if any(name == "recusar_pergunta" for name, _ in tool_selections):
-        raise AnalystAIError("Workers AI misturou recusa e consultas.")
+        try:
+            consultations = _run_consultations(
+                question, tool_selections, summaries, distribution_loader, record_analyzer
+            )
+        except (QueryValidationError, RecordValidationError) as error:
+            problem = str(error)
+            failure = _refusal(
+                "recorte_amplo" if isinstance(error, RecordScopeError) else "dados_insuficientes"
+            )
+        else:
+            ignored = _find_ignored_filters(question, consultations)
+            if not ignored:
+                break
+            problem = f"as consultas ignoraram parte da pergunta: {', '.join(ignored)}"
+            failure = _clarification(_IGNORED_FILTERS_ANSWER.format(filters=", ".join(ignored)))
+        if not may_retry:
+            return failure
+        tool_selections = _parse_tool_selections(
+            infer(_with_feedback(options, tool_selections, problem))
+        )
 
     asked_months = _find_months(question)
-    consultations = []
-    for tool_name, arguments in tool_selections:
-        if (
-            tool_name == "consultar_distribuicao"
-            and arguments.get("dimensao") == "mes"
-            and (asked_months or arguments.get("por_pagina") != 1)
-        ):
-            # The ranking is sorted by metric, so a short page could leave a month out.
-            arguments = {**arguments, "pagina": 1, "por_pagina": len(MONTH_NAMES)}
-        if tool_name not in _TOOLS_BY_NAME or tool_name == "recusar_pergunta":
-            raise AnalystAIError("Workers AI selecionou uma operação desconhecida.")
-        try:
-            result = execute_query(
-                summaries,
-                {"operacao": tool_name, **arguments},
-                distribution_loader=distribution_loader,
-                record_analyzer=record_analyzer,
-            )
-        except RecordScopeError:
-            return _refusal("recorte_amplo")
-        except RecordValidationError:
-            return _refusal("dados_insuficientes")
-        except RecordDataError as error:
-            raise QueryDataError(str(error)) from error
-        except QueryValidationError:
-            return _refusal("dados_insuficientes")
-        except QueryDataError:
-            raise
-
-        consultation = {
-            "operacao": tool_name,
-            "filtros": result["filtros"],
-            "resultado": result["resultado"],
-        }
-        consultation.update({
-            key: value
-            for key, value in result.items()
-            if key not in {"operacao", "fonte", "filtros", "resultado"}
-        })
-        consultations.append(consultation)
-
-    if _ANY_MONTH.search(_without_state_names(question)) and not any(
-        _uses_month(consultation) for consultation in consultations
-    ):
-        return _clarification("mes")
-
     if fast_path and asked_months:
         answer = _format_month_totals(consultations[0], asked_months[0])
     elif fast_path and fast_path[0] == "consultar_distribuicao":
@@ -562,8 +550,7 @@ def analyze_question(
     elif len(consultations) == 1 and consultations[0].get("total_registros") == 0:
         answer = _NO_RECORDS_ANSWER
     else:
-        answer_response = infer(build_answer_options(question, consultations))
-        answer = _parse_answer_text(answer_response)
+        answer = _write_answer(question, consultations, infer)
 
     query_descriptions = [
         {"operacao": item["operacao"], "filtros": item["filtros"]}
@@ -589,6 +576,259 @@ def analyze_question(
         "consultas": consultations,
         "fonte": source,
     }
+
+
+def _run_consultations(
+    question: str,
+    tool_selections: list[tuple[str, Mapping[str, object]]],
+    summaries: Mapping[str, object],
+    distribution_loader: DistributionLoader | None,
+    record_analyzer: RecordAnalyzer | None,
+) -> list[dict[str, object]]:
+    asked_months = _find_months(question)
+    consultations = []
+    for tool_name, arguments in tool_selections:
+        if tool_name not in _TOOLS_BY_NAME or tool_name == "recusar_pergunta":
+            raise AnalystAIError("Workers AI selecionou uma operação desconhecida.")
+        if (
+            tool_name == "consultar_distribuicao"
+            and arguments.get("dimensao") == "mes"
+            and (asked_months or arguments.get("por_pagina") != 1)
+        ):
+            # The ranking is sorted by metric, so a short page could leave a month out.
+            arguments = {**arguments, "pagina": 1, "por_pagina": len(MONTH_NAMES)}
+        try:
+            result = execute_query(
+                summaries,
+                {"operacao": tool_name, **arguments},
+                distribution_loader=distribution_loader,
+                record_analyzer=record_analyzer,
+            )
+        except RecordDataError as error:
+            raise QueryDataError(str(error)) from error
+
+        consultation = {
+            "operacao": tool_name,
+            "filtros": result["filtros"],
+            "resultado": result["resultado"],
+        }
+        consultation.update({
+            key: value
+            for key, value in result.items()
+            if key not in {"operacao", "fonte", "filtros", "resultado"}
+        })
+        consultations.append(consultation)
+    return consultations
+
+
+def _with_feedback(
+    options: Mapping[str, object],
+    tool_selections: list[tuple[str, Mapping[str, object]]],
+    problem: str,
+) -> dict[str, object]:
+    previous = json.dumps(
+        [{"name": name, "arguments": arguments} for name, arguments in tool_selections],
+        ensure_ascii=False,
+    )
+    messages = cast(list[dict[str, str]], options["messages"])
+    return {
+        **options,
+        "messages": [
+            messages[0],
+            {
+                "role": "user",
+                "content": (
+                    f"{messages[1]['content']}\n\n"
+                    f"[Verificação automática] A seleção {previous} não serve: {problem}. "
+                    "Refaça as chamadas de ferramenta aplicando todos os filtros da pergunta."
+                ),
+            },
+        ],
+    }
+
+
+def _write_answer(
+    question: str,
+    consultations: list[dict[str, object]],
+    infer: Callable[[dict[str, object]], object],
+) -> str:
+    """Let the model write the answer, but only publish numbers that the data supports."""
+    options = build_answer_options(question, consultations)
+    messages = cast(list[dict[str, str]], options["messages"])
+    for _ in range(2):
+        try:
+            answer = _parse_answer_text(infer(options))
+        except AnalystAIError:
+            break
+        unsupported = _find_unsupported_numbers(answer, question, consultations)
+        if not unsupported:
+            return answer
+        options = {
+            **options,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        f"{messages[0]['content']} Uma versão anterior trouxe números que não "
+                        f"estão nos dados ({', '.join(unsupported)}); use só os fornecidos."
+                    ),
+                },
+                messages[1],
+            ],
+        }
+    return _format_plain_results(consultations)
+
+
+def _calculate_facts(consultations: list[dict[str, object]]) -> list[str]:
+    """Do the arithmetic here, because the model gets the sign and the years wrong."""
+    facts = []
+    for consultation in consultations:
+        filters = cast(Mapping[str, object], consultation["filtros"])
+        rows = consultation["resultado"]
+        if not isinstance(rows, list) or not rows:
+            continue
+        rows = cast(list[Mapping[str, object]], rows)
+        if consultation["operacao"] in {"consultar_serie", "comparar_estados"}:
+            key = "ano" if "ano" in rows[0] else "uf"
+            place = f" em {filters['uf']}" if filters.get("uf") else ""
+            metric = f"{filters['metrica']}{place}".replace("_", " ")
+            points = [(row[key], cast(int, row["valor"])) for row in rows]
+            ranked = sorted(points, key=lambda point: -point[1])
+            if len(points) > 1:
+                facts.append(
+                    f"{metric}: maior valor em {ranked[0][0]} ({_format_number(ranked[0][1])}) e "
+                    f"menor em {ranked[-1][0]} ({_format_number(ranked[-1][1])}); soma de "
+                    f"{_format_number(sum(value for _, value in points))}"
+                )
+            if key == "ano":
+                steps = list(zip(points, points[1:]))
+                if len(points) > 2:
+                    steps.append((points[0], points[-1]))
+                facts += [
+                    f"{metric}, de {first} para {last}: {_describe_change(before, after)}"
+                    for (first, before), (last, after) in steps
+                ]
+            else:
+                facts += [
+                    f"{metric}: {ranked[0][0]} teve {_format_number(ranked[0][1] - value)} a mais "
+                    f"que {name}"
+                    for name, value in ranked[1:]
+                ]
+        elif "total_registros" in consultation and "acidentes" in rows[0]:
+            total = cast(int, consultation["total_registros"])
+            facts += [
+                f"{row['valor']}: {_format_percent(cast(int, row['acidentes']), total)} dos "
+                f"{_format_number(total)} acidentes do recorte"
+                for row in rows if total
+            ]
+
+    summaries = [item for item in consultations if item["operacao"] == "consultar_resumo"]
+    for previous, current in zip(summaries, summaries[1:]):
+        before = cast(Mapping[str, int], previous["resultado"])
+        after = cast(Mapping[str, int], current["resultado"])
+        names = [
+            " ".join(str(value) for value in cast(
+                Mapping[str, object], item["filtros"]
+            ).values() if value) or "todo o período"
+            for item in (previous, current)
+        ]
+        facts += [
+            f"{metric.replace('_', ' ')}, de {names[0]} para {names[1]}: "
+            f"{_describe_change(before[metric], after[metric])}"
+            for metric in before if metric in after
+        ]
+    return facts
+
+
+def _describe_change(before: int, after: int) -> str:
+    if before == after:
+        return f"sem variação ({_format_number(before)})"
+    percent = f" ({_format_percent(abs(after - before), before)})" if before else ""
+    return (
+        f"{'aumento' if after > before else 'queda'} de {_format_number(abs(after - before))}"
+        f"{percent}, de {_format_number(before)} para {_format_number(after)}"
+    )
+
+
+def _format_number(value: object) -> str:
+    return f"{value:,}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _format_percent(part: int, whole: int) -> str:
+    return f"{100 * part / whole:.1f}%".replace(".", ",")
+
+
+def _find_unsupported_numbers(
+    answer: str,
+    question: str,
+    consultations: list[dict[str, object]],
+) -> list[str]:
+    """List the numbers of the answer that are neither in the data nor in our arithmetic."""
+    values: set[float] = set()
+
+    def collect(value: object) -> None:
+        if isinstance(value, Mapping):
+            for item in value.values():
+                collect(item)
+        elif isinstance(value, list):
+            for item in value:
+                collect(item)
+        elif isinstance(value, str):
+            values.update(_read_number(token) for token in _NUMBER.findall(value))
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            values.add(float(value))
+
+    collect(consultations)
+    collect(question)
+    collect(_calculate_facts(consultations))
+
+    unsupported = []
+    for match in _NUMBER.finditer(answer):
+        token = match[0]
+        number = _read_number(token)
+        # Small counts such as "três primeiras" or a day of the month carry no statistic.
+        is_percent = answer[match.end():].lstrip().startswith("%")
+        if number <= 31 and "," not in token and not is_percent:
+            continue
+        # "11%" may stand for "11,5%", but a count must be exact.
+        precision = 10 ** -len(token.partition(",")[2]) if is_percent else 0
+        if not any(abs(number - value) <= precision for value in values):
+            unsupported.append(token)
+    return unsupported
+
+
+def _read_number(token: str) -> float:
+    return float(token.replace(".", "").replace(",", "."))
+
+
+def _format_plain_results(consultations: list[dict[str, object]]) -> str:
+    """Describe the results without the model, when its text cannot be used."""
+    names = {"valor": "total", "taxa_severidade": "mortes por 100 acidentes"}
+
+    def describe(row: Mapping[str, object]) -> str:
+        label = next((
+            str(row[key]) for key in ("causa", "uf", "ano", "valor") if key in row
+        ), "")
+        label_key = next((key for key in ("causa", "uf", "ano", "valor") if key in row), None)
+        numbers = [
+            f"{names.get(key, key.replace('_', ' '))}: "
+            + _format_number(value)
+            for key, value in row.items()
+            if key != label_key and isinstance(value, (int, float))
+            and key in {"valor", "acidentes", "mortes", "feridos"}
+        ]
+        return f"{label} ({', '.join(numbers)})" if label else ", ".join(numbers)
+
+    parts = []
+    for consultation in consultations:
+        result = consultation["resultado"]
+        if isinstance(result, Mapping):
+            result = [cast(Mapping[str, object], result.get("totais", result))]
+        rows = [describe(row) for row in cast(list[Mapping[str, object]], result)[:12]]
+        filters = cast(Mapping[str, object], consultation["filtros"])
+        scope = [str(filters[key]) for key in ("ano", "uf") if filters.get(key)]
+        parts.append(f"Resultado{' para ' + ', '.join(scope) if scope else ''}: {'; '.join(rows)}.")
+    return " ".join(parts)
 
 
 def _resolve_common_question(
@@ -689,15 +929,85 @@ def _find_months(question: str) -> list[str]:
     ]
 
 
-def _uses_month(consultation: Mapping[str, object]) -> bool:
+def _find_ignored_filters(
+    question: str,
+    consultations: list[dict[str, object]],
+) -> list[str]:
+    """List the month, year, state and road of the question that no query applied."""
+    normalized = _normalize_question(question)
+    remaining = _FULL_PERIOD.sub(" ", normalized)
+    scopes = [_read_scope(consultation) for consultation in consultations]
+
+    def missing(kind: str, value: object) -> bool:
+        return not any(
+            value in scope[kind] or None in scope[kind] for scope in scopes
+        )
+
+    ignored = [
+        MONTH_NAMES[int(month) - 1].replace("marco", "março")
+        for month in dict.fromkeys(_find_months(question)) if missing("mes", month)
+    ]
+    if not ignored and _ANY_MONTH.search(_without_state_names(question)) and not any(
+        scope["mes"] for scope in scopes
+    ):
+        ignored.append("mês")
+    ignored += [
+        year for year in dict.fromkeys(_YEAR.findall(remaining)) if missing("ano", int(year))
+    ]
+    states = {
+        _STATE_NAMES[first or second]: first or second
+        for first, second in _NAMED_STATE.findall(normalized)
+    }
+    # Two-letter words are only codes when they stand out from the rest of the text.
+    if question != question.upper():
+        states |= {code: code for code in _STATE_CODE.findall(question)}
+    ignored += [
+        code for code, name in states.items()
+        if missing("uf", code) and not any(name in scope["municipio"] for scope in scopes)
+    ]
+    ignored += [
+        f"BR-{road}" for road in dict.fromkeys(_ROAD_FILTER.findall(normalized))
+        if missing("br", int(road))
+    ]
+    return ignored
+
+
+def _read_scope(consultation: Mapping[str, object]) -> dict[str, set[object]]:
+    """Read which values each query covers; None means that it lists every one of them."""
     filters = cast(Mapping[str, object], consultation["filtros"])
-    fields = filters.get("filtros")
-    return (
-        filters.get("dimensao") == "mes"
-        or filters.get("agrupar_por") in {"mes", "data_inversa"}
-        or any(filters.get(name) is not None for name in ("data_inicio", "data_fim"))
-        or isinstance(fields, Mapping) and bool({"mes", "data_inversa"} & set(fields))
-    )
+    fields = cast(Mapping[str, object], filters.get("filtros") or {})
+    scope: dict[str, set[object]] = {key: set() for key in ("mes", "ano", "uf", "br", "municipio")}
+    group = filters.get("dimensao") or filters.get("agrupar_por")
+    if group in scope:
+        scope[cast(str, group)].add(None)
+
+    year = filters.get("ano")
+    if year is not None:
+        scope["ano"].add(year)
+    if "ano_inicio" in filters:
+        scope["ano"].update(range(
+            cast(int, filters["ano_inicio"]), cast(int, filters["ano_fim"]) + 1
+        ))
+    dates = [filters.get("data_inicio"), filters.get("data_fim"), fields.get("data_inversa")]
+    if any(dates) or group == "data_inversa":
+        # The dates already narrow the month; their year is still worth checking.
+        scope["mes"].add(None)
+        years = [int(str(value)[-4:]) for value in dates if value]
+        if years:
+            scope["ano"].update(range(min(years), max(years) + 1))
+    if fields.get("mes") is not None:
+        month = _normalize_question(str(fields["mes"]))
+        month = str(MONTH_NAMES.index(month) + 1) if month in MONTH_NAMES else month
+        scope["mes"].add(month.zfill(2))
+
+    scope["uf"].update(cast(list[object], filters.get("ufs") or []))
+    scope["uf"].update(value for value in (filters.get("uf"), fields.get("uf")) if value)
+    road = re.sub(r"\D", "", str(fields.get("br") or ""))
+    if road:
+        scope["br"].add(int(road))
+    if fields.get("municipio"):
+        scope["municipio"].add(_normalize_question(str(fields["municipio"])))
+    return scope
 
 
 def _find_unsupported_request(
@@ -864,14 +1174,18 @@ def _parse_answer_text(response: object) -> str:
         raise AnalystAIError("Workers AI não retornou uma resposta textual.")
     answer = content.strip()
     if len(answer) > MAX_ANSWER_LENGTH:
-        raise AnalystAIError("Workers AI retornou uma resposta acima do limite permitido.")
+        # Keep whole sentences instead of losing the answer.
+        answer = answer[:MAX_ANSWER_LENGTH]
+        answer = answer[: max(answer.rfind(end) for end in (". ", ".\n", "\n")) + 1].strip()
+        if not answer:
+            raise AnalystAIError("Workers AI retornou uma resposta acima do limite permitido.")
     return answer
 
 
-def _clarification(topic: str) -> dict[str, object]:
+def _clarification(answer: str) -> dict[str, object]:
     return {
         "status": "esclarecimento",
-        "resposta": _CLARIFICATIONS[topic],
+        "resposta": answer,
         "consulta": None,
         "resultado": None,
         "consultas": [],
