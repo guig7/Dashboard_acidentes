@@ -16,6 +16,7 @@ from analyst_ai import (
     MAX_RECORD_TOOL_CALLS,
     MAX_TOOL_CALLS,
     TOOLS,
+    _find_swapped_numbers,
     _find_unsupported_numbers,
     _resolve_common_question,
     analyze_question,
@@ -705,6 +706,9 @@ class AnalystAITests(unittest.TestCase):
         options = build_answer_options("Como variaram as mortes na Bahia?", consultations)
         facts = json.loads(options["messages"][1]["content"])["calculos"]
         self.assertIn("mortes em BA, de 2017 para 2023: queda de 30 (5,1%), de 594 para 564", facts)
+        self.assertIn(
+            "mortes em BA: aumento sobre o ano anterior em 2019 e 2023; queda em 2018", facts
+        )
         self.assertEqual(
             _find_unsupported_numbers("Caiu 30 (5,1%), para 564.", "", consultations), []
         )
@@ -736,6 +740,36 @@ class AnalystAITests(unittest.TestCase):
         )
         self.assertEqual(result["resposta"], "A BR-116 teve mais mortes, com 741.")
 
+    def test_number_of_one_item_is_not_given_to_another(self):
+        roads = [{
+            "operacao": "consultar_distribuicao",
+            "filtros": {"ano": 2023, "dimensao": "br", "metrica": "mortes"},
+            "resultado": [
+                {"valor": "116", "acidentes": 10804, "mortes": 741},
+                {"valor": "101", "acidentes": 11634, "mortes": 663},
+                {"valor": "163", "acidentes": 2700, "mortes": 248},
+            ],
+        }]
+        states = [{
+            "operacao": "comparar_estados",
+            "filtros": {"ano": 2023, "ufs": ["MS", "MT"], "metrica": "mortes"},
+            "resultado": [{"uf": "MS", "valor": 180}, {"uf": "MT", "valor": 290}],
+        }]
+        for consultations, answer, expected in (
+            # The published analyst wrote this one.
+            (roads, "Foi a BR-101, com 741 mortes. A BR-116 registrou 663 mortes.",
+             ["BR-116 com 741", "BR-101 com 663"]),
+            (roads, "Lideram a BR-101 (741) e a BR-116 (663).",
+             ["BR-116 com 741", "BR-101 com 663"]),
+            (roads, "Foi a BR-116, com 741 mortes e 10.804 acidentes; a BR 101 teve 663.", []),
+            (roads, "A BR-116 e a BR-101 tiveram 741 e 663 mortes. Ela teve 10.804 acidentes.", []),
+            (roads, "A BR-116 teve 78 mortes a mais que a BR-101.", []),
+            (states, "Mato Grosso do Sul teve 290 mortes.", ["MT com 290"]),
+            (states, "Foram 290 mortes em Mato Grosso e 180 em MS.", []),
+        ):
+            with self.subTest(answer=answer):
+                self.assertEqual(_find_swapped_numbers(answer, consultations), expected)
+
     def test_weather_is_never_said_to_cause_deaths(self):
         plan = [[("consultar_distribuicao", {
             "dimensao": "condicao_metereologica", "metrica": "mortes", "por_pagina": 1,
@@ -749,8 +783,8 @@ class AnalystAITests(unittest.TestCase):
         result, _ = self._ask(question, plan, (causal, causal))
         self.assertEqual(
             result["resposta"],
-            "No recorte consultado, os totais de mortes são: Céu Claro (27.068), Nublado (7.000), "
-            "Chuva (4.483), Sol (2.238) e Garoa/Chuvisco (1.279).",
+            "De 2017 a 2024, o maior total de mortes é o de Céu Claro (27.068). Em seguida: "
+            "Nublado (7.000), Chuva (4.483), Sol (2.238) e Garoa/Chuvisco (1.279).",
         )
 
     def test_plain_results_describe_every_kind_of_query(self):
@@ -762,7 +796,7 @@ class AnalystAITests(unittest.TestCase):
             ("listar_causas", {"uf": "PR", "limite": 1},
              "Em PR, os totais de acidentes são: Falta de Atenção à Condução (12.875)."),
             ("consultar_distribuicao", {"ano": 2023, "dimensao": "br", "metrica": "mortes"},
-             "Em 2023, os totais de mortes são: BR-116 (741), "),
+             "Em 2023, o maior total de mortes é o de BR-116 (741). Em seguida: BR-101 (663)"),
         ):
             with self.subTest(name=name):
                 question = f"Mostre os totais {arguments.get('ano', '')}."

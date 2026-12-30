@@ -778,12 +778,69 @@ def _find_answer_problems(
             f"trouxe números que não estão nos dados ({', '.join(unsupported)}); use só os "
             "fornecidos"
         )
+    swapped = _find_swapped_numbers(answer, consultations)
+    if swapped:
+        problems.append(
+            f"atribuiu números ao item errado; o certo é {', '.join(swapped)}"
+        )
     if _CAUSAL_CLAIM.search(_normalize_question(answer)):
         problems.append(
             "afirmou que o clima causou acidentes ou mortes; escreva ‘mortes registradas com’, "
             "mesmo que a pergunta diga ‘causou’"
         )
     return problems
+
+
+def _find_swapped_numbers(
+    answer: str,
+    consultations: list[dict[str, object]],
+) -> list[str]:
+    """Find numbers of one row of a ranking written next to the name of another row."""
+    swapped = []
+    for consultation in consultations:
+        filters = cast(Mapping[str, object], consultation["filtros"])
+        rows = consultation["resultado"]
+        # A series says "fell from 3.136 to 2.775 in 2024", without naming the first year.
+        if not isinstance(rows, list) or consultation["operacao"] == "consultar_serie":
+            continue
+        group = "uf" if "ufs" in filters else filters.get("dimensao") or filters.get("agrupar_por")
+        names: dict[str, str] = {}
+        owners: dict[float, set[str]] = {}
+        for row in cast(list[Mapping[str, object]], rows):
+            key = next(key for key in ("causa", "uf", "valor") if key in row)
+            name = _describe_category(group, row[key])
+            names[_normalize_question(name)] = name
+            if group == "uf":
+                names |= {state: name for state, code in _STATE_NAMES.items() if code == name}
+            elif group == "br":
+                names |= {f"br {row[key]}": name, f"br{row[key]}": name}
+            for column, value in row.items():
+                if column != key and isinstance(value, (int, float)):
+                    owners.setdefault(float(value), set()).add(name)
+        if len(owners) < 2 or not names:
+            continue
+        # Longer names first, so that "mato grosso do sul" is not read as "mato grosso".
+        options = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+        token = re.compile(rf"\b(?P<name>{options})\b|{_NUMBER.pattern}(?! ?%)")
+        for sentence in re.split(r"(?<=[.!?])\s+", _normalize_question(answer)):
+            mentioned: list[str] = []
+            numbers: list[tuple[str, str]] = []
+            for match in token.finditer(sentence):
+                if match["name"]:
+                    if names[match["name"]] not in mentioned:
+                        mentioned.append(names[match["name"]])
+                    continue
+                owner = owners.get(_read_number(match[0]), set())
+                follows_count = re.match(r" (?:mort|obito|acident|ferid)", sentence[match.end():])
+                if len(owner) == 1 and (_read_number(match[0]) > 31 or follows_count):
+                    numbers.append((next(iter(owner)), match[0]))
+            order = list(dict.fromkeys(owner for owner, _ in numbers))
+            same_items = set(order) == set(mentioned)
+            swapped += [
+                f"{owner} com {number}" for owner, number in numbers
+                if mentioned and (owner not in mentioned or same_items and order != mentioned)
+            ]
+    return list(dict.fromkeys(swapped))
 
 
 def _calculate_facts(consultations: list[dict[str, object]]) -> list[str]:
@@ -803,12 +860,21 @@ def _calculate_facts(consultations: list[dict[str, object]]) -> list[str]:
             ranked = sorted(points, key=lambda point: -point[1])
             if len(points) > 1:
                 facts.append(
-                    f"{metric}: maior valor em {ranked[0][0]} ({_format_number(ranked[0][1])}) e "
-                    f"menor em {ranked[-1][0]} ({_format_number(ranked[-1][1])}); soma de "
+                    f"{metric}: o maior valor foi o de {ranked[0][0]} "
+                    f"({_format_number(ranked[0][1])}); o menor foi o de {ranked[-1][0]} "
+                    f"({_format_number(ranked[-1][1])}); soma de "
                     f"{_format_number(sum(value for _, value in points))}"
                 )
             if key == "ano":
                 steps = list(zip(points, points[1:]))
+                if len(points) > 3:
+                    # Without this the model summed up a mixed series as "yearly increases".
+                    rises = [str(last) for (_, before), (last, after) in steps if after > before]
+                    falls = [str(last) for (_, before), (last, after) in steps if after < before]
+                    facts.append(
+                        f"{metric}: aumento sobre o ano anterior em {_join(rises or ['nenhum ano'])}; "
+                        f"queda em {_join(falls or ['nenhum ano'])}"
+                    )
                 if len(points) > 2:
                     steps.append((points[0], points[-1]))
                 facts += [
@@ -821,6 +887,12 @@ def _calculate_facts(consultations: list[dict[str, object]]) -> list[str]:
                     f"que {name}"
                     for name, value in ranked[1:]
                 ]
+        elif filters.get("metrica") not in (None, "acidentes"):
+            metric = str(filters["metrica"]).replace("_", " ")
+            facts.append(
+                f"os dados não trazem o total de {metric} do recorte: cite só os valores de cada "
+                "item; ‘total_registros’ conta acidentes"
+            )
         elif filters.get("metrica") == "acidentes" and "total_registros" in consultation:
             total = cast(int, consultation["total_registros"])
             facts += [
@@ -828,8 +900,8 @@ def _calculate_facts(consultations: list[dict[str, object]]) -> list[str]:
                 f"{_format_number(total)} acidentes do recorte"
                 for row in rows if total
             ]
-            if total and len(rows) > 1:
-                top = sum(cast(int, row["acidentes"]) for row in rows)
+            top = sum(cast(int, row["acidentes"]) for row in rows)
+            if len(rows) > 1 and top < total:
                 facts.append(
                     f"soma dos {len(rows)} itens retornados: {_format_number(top)} acidentes, "
                     f"{_format_percent(top, total)} do recorte"
@@ -923,7 +995,7 @@ def _format_plain_results(consultations: list[dict[str, object]]) -> str:
         result = consultation["resultado"]
         metric = filters.get("metrica")
         scope = " em ".join(str(filters[key]) for key in ("uf", "ano") if filters.get(key))
-        place = f"Em {scope}" if scope else "No recorte consultado"
+        place = f"Em {scope}" if scope else "De 2017 a 2024"
         if isinstance(result, Mapping):
             totals = cast(Mapping[str, object], result.get("totais", result))
             names = [key for key in ("acidentes", "mortes", "feridos") if key in totals] or totals
@@ -941,7 +1013,14 @@ def _format_plain_results(consultations: list[dict[str, object]]) -> str:
             f"({_format_number(row.get(metric, row['valor'] if 'valor' in row else 0))})"
             for row in rows[:limit]
         ]
-        parts.append(f"{place}, os totais de {metric.replace('_', ' ')} são: {_join(listed)}.")
+        metric = metric.replace("_", " ")
+        if key in {"uf", "ano"} or len(listed) == 1:
+            parts.append(f"{place}, os totais de {metric} são: {_join(listed)}.")
+        else:
+            parts.append(
+                f"{place}, o maior total de {metric} é o de {listed[0]}. "
+                f"Em seguida: {_join(listed[1:])}."
+            )
     return " ".join(parts)
 
 
