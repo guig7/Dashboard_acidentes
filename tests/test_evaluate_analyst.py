@@ -150,6 +150,8 @@ class EvaluateAnalystTests(unittest.TestCase):
             }])
         self.assertEqual(report["passed"], 0)
         self.assertEqual(report["cases"][0]["error"], "O endpoint não retornou JSON.")
+        # Cloudflare blocks the default name of urllib before the question gets to the Worker.
+        self.assertNotIn("urllib", opened.call_args[0][0].get_header("User-agent").lower())
 
     def test_evaluation_reports_accuracy_and_tool_choice(self):
         cases = [{

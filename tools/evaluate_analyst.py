@@ -50,7 +50,12 @@ def _request(base_url, question, timeout):
     request = Request(
         base_url.rstrip("/") + "/api/analista/perguntar",
         data=json.dumps({"pergunta": question}, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            # Cloudflare refuses the default name of urllib with error 1010.
+            "User-Agent": "dashboard-acidentes-evaluator/1.0",
+        },
         method="POST",
     )
     try:
